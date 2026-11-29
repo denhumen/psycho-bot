@@ -173,8 +173,7 @@ async def test_participant_filters(settings: Settings, ctx: AppContext) -> None:
     clock.advance(timedelta(days=1))
     await scheduler.tick()  # день 2; день 1 пропущено
     s2 = await get_session(ctx, pending, 2)
-    await harness.press(CHAT, f"ci:{s2.id}:did_write:yes")
-    await harness.press(CHAT, f"ci:{s2.id}:mood:6")
+    await harness.press(CHAT, f"day:{s2.id}:done")
     clock.advance(timedelta(days=1))
     await scheduler.tick()  # день 3; у MISS02 пропущено 1 і 2, у PEND01 — лише 1
     await harness.text(CHAT, "привіт")

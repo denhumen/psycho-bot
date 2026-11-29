@@ -1,7 +1,7 @@
 """Розклад 7 щоденних сесій і старт учасника."""
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -21,16 +21,17 @@ def kyiv_today(settings: Settings) -> date:
     return clock.now().astimezone(settings.tz).date()
 
 
-def session_times(start_date: date, reminder_time: str, tz: ZoneInfo) -> list[tuple[datetime, datetime]]:
-    """(scheduled_for, deadline) у UTC для днів 1..7. Локальний час — у tz, тож перехід
-    на літній/зимовий час враховано: дедлайн = scheduled_for наступного дня (23 або 25 год)."""
-    at = parse_hhmm(reminder_time)
-    scheduled = [
-        datetime.combine(start_date + timedelta(days=day - 1), at, tzinfo=tz).astimezone(UTC)
-        for day in range(1, DAYS + 1)
-    ]
-    deadlines = scheduled[1:] + [scheduled[-1] + timedelta(hours=24)]
-    return list(zip(scheduled, deadlines, strict=True))
+def session_times(start_date: date, daily_time: str, tz: ZoneInfo) -> list[tuple[datetime, datetime]]:
+    """(scheduled_for, deadline) у UTC для днів 1..7. День відкритий до 00:00 наступної
+    календарної доби за tz; перехід на літній/зимовий час враховано."""
+    at = parse_hhmm(daily_time)
+    times = []
+    for day in range(1, DAYS + 1):
+        local_date = start_date + timedelta(days=day - 1)
+        scheduled = datetime.combine(local_date, at, tzinfo=tz).astimezone(UTC)
+        deadline = datetime.combine(local_date + timedelta(days=1), time(0, 0), tzinfo=tz).astimezone(UTC)
+        times.append((scheduled, deadline))
+    return times
 
 
 def dev_session_times(base: datetime, offset_days: int, day_minutes: int) -> list[tuple[datetime, datetime]]:
@@ -39,26 +40,6 @@ def dev_session_times(base: datetime, offset_days: int, day_minutes: int) -> lis
     scheduled = [base + (offset_days + d) * day for d in range(DAYS)]
     deadlines = scheduled[1:] + [scheduled[-1] + day]
     return list(zip(scheduled, deadlines, strict=True))
-
-
-async def reschedule_unsent(session: AsyncSession, participant: Participant, settings: Settings) -> int:
-    """/time: перерахувати scheduled_for/deadline лише для ще не надісланих сесій.
-    Дедлайн уже надісланої сесії не змінюється (див. DECISIONS.md)."""
-    if settings.dev_day_minutes or participant.start_date is None or participant.reminder_time is None:
-        return 0
-    times = session_times(participant.start_date, participant.reminder_time, settings.tz)
-    pending = (
-        await session.execute(
-            select(StudySession).where(
-                StudySession.participant_id == participant.id,
-                StudySession.sent_at.is_(None),
-                StudySession.missed_at.is_(None),
-            )
-        )
-    ).scalars().all()
-    for study_session in pending:
-        study_session.scheduled_for, study_session.deadline = times[study_session.day - 1]
-    return len(pending)
 
 
 @dataclass
@@ -85,7 +66,7 @@ async def start_participant(ctx: AppContext, participant_id: int) -> StartResult
             participant = await session.get(Participant, participant_id)
             if participant is None:
                 return None
-            if participant.status != Status.CONSENTED or participant.reminder_time is None:
+            if participant.status != Status.CONSENTED:
                 first = await _first_session(session, participant_id)
                 if first is None:
                     return None
@@ -94,12 +75,13 @@ async def start_participant(ctx: AppContext, participant_id: int) -> StartResult
             await assign_slot(session, participant.id, settings)
             now = clock.now()
             participant.randomized_at = now
+            participant.reminder_time = settings.daily_time
             participant.start_date = kyiv_today(settings) + timedelta(days=settings.start_offset_days)
             set_status(session, participant, Status.ACTIVE, actor=BOT)
             if settings.dev_day_minutes:
                 times = dev_session_times(now, settings.start_offset_days, settings.dev_day_minutes)
             else:
-                times = session_times(participant.start_date, participant.reminder_time, settings.tz)
+                times = session_times(participant.start_date, settings.daily_time, settings.tz)
             for day, (scheduled_for, deadline) in enumerate(times, start=1):
                 session.add(
                     StudySession(

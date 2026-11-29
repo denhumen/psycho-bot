@@ -10,6 +10,7 @@ from sqlalchemy import Select, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot import keyboards
+from app.bot.intro import send_intro
 from app.bot.sender import AfterSent
 from app.clock import clock
 from app.config import parse_hhmm
@@ -26,6 +27,7 @@ log = logging.getLogger(__name__)
 MASS_SEND_PAUSE_SECONDS = 0.05
 # Після невдалої спроби (не Forbidden) повторюємо не раніше ніж через стільки.
 SEND_RETRY_DELAY = timedelta(minutes=10)
+INTRO_GRACE = timedelta(minutes=2)
 
 
 def last_due_moment(ctx: AppContext, hhmm: str) -> datetime:
@@ -48,6 +50,15 @@ def next_moment(ctx: AppContext, hhmm: str) -> datetime:
     if due <= now_local:
         due = datetime.combine(now_local.date() + timedelta(days=1), at, tzinfo=tz)
     return due.astimezone(UTC)
+
+
+def _stamp_reminders(columns: list[Any], session_id: int) -> AfterSent:
+    async def after(session: AsyncSession) -> None:
+        await session.execute(
+            update(StudySession).where(StudySession.id == session_id).values({c: clock.now() for c in columns})
+        )
+
+    return after
 
 
 def _stamp_session(column: Any, session_id: int) -> AfterSent:
@@ -93,6 +104,7 @@ class Jobs:
                 Participant.status == Status.ACTIVE,
                 Participant.bot_blocked.is_(False),
                 StudySession.completed_at.is_(None),
+                StudySession.skipped_at.is_(None),
                 StudySession.missed_at.is_(None),
                 StudySession.deadline > clock.now(),
             )
@@ -102,8 +114,8 @@ class Jobs:
     # --- 1. закриття прострочених -------------------------------------------
 
     async def close_expired(self) -> None:
-        """deadline минув, сесію не завершено → missed. Сюди ж потрапляють сесії, які
-        не встигли надіслати через простій: їх не надсилаємо, а позначаємо пропущеними."""
+        """Опівночі (deadline) день без натиснутої кнопки → missed. Сюди ж потрапляють сесії,
+        які не встигли надіслати через простій: їх не надсилаємо, а позначаємо пропущеними."""
         now = clock.now()
         async with self.ctx.db() as session, session.begin():
             expired = (
@@ -114,6 +126,7 @@ class Jobs:
                         Participant.status == Status.ACTIVE,
                         StudySession.deadline <= now,
                         StudySession.completed_at.is_(None),
+                        StudySession.skipped_at.is_(None),
                         StudySession.missed_at.is_(None),
                     )
                 )
@@ -150,43 +163,82 @@ class Jobs:
                 participant_id=study_session.participant_id,
                 kind=Kind.INSTRUCTION,
                 session_day=study_session.day,
-                reply_markup=keyboards.checkin_start(content, study_session.id),
+                reply_markup=keyboards.day_buttons(content, study_session.id),
                 after=_stamp_session(StudySession.sent_at, study_session.id),
             )
             self._record(key, result.ok, result.blocked)
             await asyncio.sleep(self.pause_seconds)
 
-    # --- 3. авто-нагадування ------------------------------------------------
+    # --- 3. нагадування ---------------------------------------------------
+
+    def _reminder_offset(self, hours: float) -> timedelta:
+        # DEV_DAY_MINUTES: «день» триває хвилини, тож і нагадування — у хвилинах.
+        return timedelta(minutes=hours) if self.ctx.settings.dev_day_minutes else timedelta(hours=hours)
 
     async def auto_reminders(self) -> None:
-        hours = self.ctx.settings.auto_reminder_after_hours
-        if hours <= 0:
+        """Нагадування через REMINDER_OFFSETS_HOURS після щоденного повідомлення, поки день
+        не позначено кнопкою і не настала північ. Після простою надсилаємо лише останнє
+        належне нагадування, а не всі пропущені поспіль."""
+        offsets = self.ctx.settings.reminder_offsets
+        if not offsets:
             return
+        columns = [StudySession.reminder_sent_at, StudySession.reminder2_sent_at][: len(offsets)]
+        now = clock.now()
         async with self.ctx.read() as session:
             rows = (
                 await session.execute(
                     self._open_sessions().where(
-                        StudySession.sent_at <= clock.now() - timedelta(hours=hours),
-                        StudySession.reminder_sent_at.is_(None),
+                        StudySession.sent_at <= now - self._reminder_offset(offsets[0]),
+                        columns[-1].is_(None),
                     )
                 )
             ).all()
         content = self.ctx.content
         for study_session, chat_id, _group in rows:
+            due = max(i for i, hours in enumerate(offsets) if study_session.sent_at <= now - self._reminder_offset(hours))
+            if getattr(study_session, columns[due].key) is not None:
+                continue
             key = ("reminder", study_session.id)
             if not self._may_try(key) or await self._paused():
                 continue
-            # Інваріант 6: один нейтральний текст для всіх.
+            text_key = "auto_reminder" if due == 0 else "auto_reminder_2"
+            # Інваріант 6: короткі нейтральні тексти, однакові для обох груп.
             result = await self.ctx.sender.send(
                 chat_id,
-                content.t("auto_reminder"),
+                content.t(text_key),
                 participant_id=study_session.participant_id,
                 kind=Kind.AUTO_REMINDER,
-                text_key="auto_reminder",
+                text_key=text_key,
                 session_day=study_session.day,
-                reply_markup=keyboards.checkin_start(content, study_session.id),
-                after=_stamp_session(StudySession.reminder_sent_at, study_session.id),
+                reply_markup=keyboards.day_buttons(content, study_session.id),
+                after=_stamp_reminders(columns[: due + 1], study_session.id),
             )
+            self._record(key, result.ok, result.blocked)
+            await asyncio.sleep(self.pause_seconds)
+
+    # --- 3b. «Перше повідомлення», якщо не дійшло одразу після старту -------
+
+    async def send_missing_intros(self) -> None:
+        """Зазвичай інструкцію групи надсилає сам бот після «Готовий почати». Якщо процес
+        упав саме тоді, вона прийде звідси (із запасом, щоб не дублювати живу відправку)."""
+        async with self.ctx.read() as session:
+            rows = (
+                await session.execute(
+                    select(Participant.id, Contact.chat_id)
+                    .join(Contact, Contact.participant_id == Participant.id)
+                    .where(
+                        Participant.status == Status.ACTIVE,
+                        Participant.bot_blocked.is_(False),
+                        Participant.intro_sent_at.is_(None),
+                        Participant.randomized_at <= clock.now() - INTRO_GRACE,
+                    )
+                )
+            ).all()
+        for participant_id, chat_id in rows:
+            key = ("intro", participant_id)
+            if not self._may_try(key) or await self._paused():
+                continue
+            result = await send_intro(self.ctx, participant_id, chat_id)
             self._record(key, result.ok, result.blocked)
             await asyncio.sleep(self.pause_seconds)
 
@@ -202,7 +254,9 @@ class Jobs:
                     .where(
                         Participant.status == Status.ACTIVE,
                         StudySession.day == 7,
-                        (StudySession.completed_at.is_not(None)) | (StudySession.missed_at.is_not(None)),
+                        StudySession.completed_at.is_not(None)
+                        | StudySession.skipped_at.is_not(None)
+                        | StudySession.missed_at.is_not(None),
                     )
                 )
             ).scalars().all()
@@ -298,6 +352,6 @@ class Jobs:
             f"Завершили: {counts[Status.COMPLETED]}\n"
             f"Вийшли: {counts[Status.WITHDRAWN]}\n"
             f"Не погодились: {counts[Status.DECLINED]}\n\n"
-            f"Вчора: інструкцій надіслано {day.sent}, чек-інів пройдено {day.completed}, пропущено {day.missed}\n"
+            f"Вчора: інструкцій надіслано {day.sent}, виконано {day.completed}, пропущено {day.missed}\n"
             f"Непрочитаних повідомлень: {unread}"
         )

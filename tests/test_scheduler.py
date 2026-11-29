@@ -17,7 +17,7 @@ from tests.conftest import activate, close_ctx, get_session, make_settings, open
 from tests.fakes import BotHarness, FakeTelegram, fake
 
 CHAT = 4001
-DAY1 = datetime(2026, 3, 3, 18, 0, tzinfo=UTC)  # 03.03 20:00 за Києвом
+DAY1 = datetime(2026, 3, 3, 14, 0, tzinfo=UTC)  # 03.03 16:00 за Києвом
 
 
 def make_scheduler(ctx: AppContext) -> Scheduler:
@@ -33,6 +33,13 @@ async def instruction_for(ctx: AppContext, pid: int, day: int) -> str:
     return ctx.content.instructions.text(group, day)
 
 
+async def intro_for(ctx: AppContext, pid: int) -> str:
+    async with ctx.read() as s:
+        group = await group_of(s, pid)
+    assert group is not None
+    return ctx.content.instructions.intro(group)
+
+
 async def set_paused(ctx: AppContext, paused: bool) -> None:
     async with ctx.db() as s, s.begin():
         await set_value(s, SCHEDULER_PAUSED, "true" if paused else "false")
@@ -44,8 +51,7 @@ async def events(ctx: AppContext, type_: str) -> list[Event]:
 
 
 async def complete_checkin(harness: BotHarness, session_id: int) -> None:
-    await harness.press(CHAT, f"ci:{session_id}:did_write:yes")
-    await harness.press(CHAT, f"ci:{session_id}:mood:8")
+    await harness.press(CHAT, f"day:{session_id}:done")
 
 
 async def test_send_due_sends_once(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
@@ -63,11 +69,12 @@ async def test_send_due_sends_once(harness: BotHarness, tg: FakeTelegram, ctx: A
     expected = await instruction_for(ctx, pid, 1)
     assert tg.texts(CHAT) == [expected]
     s1 = await get_session(ctx, pid, 1)
-    assert tg.last_markup(CHAT).inline_keyboard[0][0].callback_data == f"cs:{s1.id}"
+    assert tg.last_markup(CHAT).inline_keyboard[0][0].callback_data == f"day:{s1.id}:done"
     assert s1.sent_at == DAY1
     async with ctx.read() as s:
         logged = (await s.execute(select(Message).where(Message.kind == Kind.INSTRUCTION))).scalars().all()
-    assert len(logged) == 1 and logged[0].session_day == 1
+    # Перше повідомлення (без дня) після старту і щоденне повідомлення дня 1.
+    assert sorted((m.session_day or 0) for m in logged) == [0, 1]
 
 
 async def test_pause_blocks_everything_until_resumed(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
@@ -77,7 +84,7 @@ async def test_pause_blocks_everything_until_resumed(harness: BotHarness, tg: Fa
     await scheduler.tick()  # день 1 надіслано
     await set_paused(ctx, True)
     tg.clear()
-    clock.freeze(DAY1 + timedelta(days=1, minutes=5))  # дедлайн дня 1 минув, день 2 настав
+    clock.freeze(DAY1 + timedelta(days=1, minutes=5))  # опівночі день 1 закрито, день 2 настав
     await scheduler.tick()
     assert tg.texts() == []
     s1 = await get_session(ctx, pid, 1)
@@ -92,8 +99,8 @@ async def test_pause_blocks_everything_until_resumed(harness: BotHarness, tg: Fa
 async def test_downtime_marks_missed_instead_of_sending(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
     pid = await activate(harness, CHAT, "DOWN01")
     tg.clear()
-    # Процес лежав 2,5 доби: дні 1 і 2 повністю пропущені, день 3 ще відкритий.
-    clock.freeze(DAY1 + timedelta(days=2, hours=12))
+    # Процес лежав понад дві доби: дні 1 і 2 закрито опівночі, день 3 (20:00) ще відкритий.
+    clock.freeze(DAY1 + timedelta(days=2, hours=4))
     await make_scheduler(ctx).tick()
     assert tg.texts(CHAT) == [await instruction_for(ctx, pid, 3)]
     for day in (1, 2):
@@ -169,38 +176,85 @@ async def test_crash_between_send_and_commit_is_not_lost(harness: BotHarness, ct
     await close_ctx(restarted)
 
 
-async def test_auto_reminder(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
+async def test_two_reminders_two_and_four_hours_later(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
     pid = await activate(harness, CHAT, "REMIND")
     scheduler = make_scheduler(ctx)
     clock.freeze(DAY1)
     await scheduler.tick()
     tg.clear()
-    clock.advance(timedelta(hours=2, minutes=59))
+    clock.advance(timedelta(hours=1, minutes=59))
     await scheduler.tick()
     assert tg.texts(CHAT) == []
-    clock.advance(timedelta(minutes=1))
+    clock.advance(timedelta(minutes=1))  # 18:00
     await scheduler.tick()
     await scheduler.tick()
     assert tg.texts(CHAT) == [ctx.content.t("auto_reminder")]
     s1 = await get_session(ctx, pid, 1)
-    assert s1.reminder_sent_at == clock.now()
-    assert tg.last_markup(CHAT).inline_keyboard[0][0].callback_data == f"cs:{s1.id}"
+    assert s1.reminder_sent_at == clock.now() and s1.reminder2_sent_at is None
+    assert tg.last_markup(CHAT).inline_keyboard[0][0].callback_data == f"day:{s1.id}:done"
+    clock.advance(timedelta(hours=2))  # 20:00
+    await scheduler.tick()
+    await scheduler.tick()
+    assert tg.texts(CHAT) == [ctx.content.t("auto_reminder"), ctx.content.t("auto_reminder_2")]
+    assert (await get_session(ctx, pid, 1)).reminder2_sent_at == clock.now()
+    # Без відповіді до півночі день закривається як «без відповіді».
+    clock.freeze(datetime(2026, 3, 3, 22, 0, tzinfo=UTC))
+    await scheduler.tick()
+    s1 = await get_session(ctx, pid, 1)
+    assert s1.missed_at is not None and s1.completed_at is None and s1.skipped_at is None
 
 
-async def test_no_reminder_after_checkin_or_when_disabled(tmp_path: Path) -> None:
-    for hours, complete in ((3, True), (0, False)):
-        ctx = open_ctx(make_settings(tmp_path / f"h{hours}", auto_reminder_after_hours=hours))
+async def test_after_downtime_only_latest_reminder(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
+    pid = await activate(harness, CHAT, "REMIN2")
+    scheduler = make_scheduler(ctx)
+    clock.freeze(DAY1)
+    await scheduler.tick()
+    tg.clear()
+    clock.advance(timedelta(hours=5))  # обидва нагадування «належні» одночасно
+    await scheduler.tick()
+    await scheduler.tick()
+    assert tg.texts(CHAT) == [ctx.content.t("auto_reminder_2")]
+    s1 = await get_session(ctx, pid, 1)
+    assert s1.reminder_sent_at is not None and s1.reminder2_sent_at is not None
+
+
+async def test_no_reminder_after_answer_or_when_disabled(tmp_path: Path) -> None:
+    for offsets, answer in (("2,4", "done"), ("2,4", "skip"), ("", None)):
+        ctx = open_ctx(make_settings(tmp_path / f"r{answer}", reminder_offsets_hours=offsets))
         harness, tg = BotHarness(ctx), fake(ctx)
         pid = await activate(harness, CHAT, "NOREM1")
         scheduler = make_scheduler(ctx)
         clock.freeze(DAY1)
         await scheduler.tick()
-        if complete:
-            await complete_checkin(harness, (await get_session(ctx, pid, 1)).id)
+        if answer:
+            await harness.press(CHAT, f"day:{(await get_session(ctx, pid, 1)).id}:{answer}")
         clock.advance(timedelta(hours=5))
         await scheduler.tick()
-        assert ctx.content.t("auto_reminder") not in tg.texts(CHAT)
+        reminders = {ctx.content.t("auto_reminder"), ctx.content.t("auto_reminder_2")}
+        assert not reminders & set(tg.texts(CHAT))
         await close_ctx(ctx)
+
+
+async def test_intro_resent_if_lost_after_start(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
+    """«Перше повідомлення» надсилається одразу після старту; якщо не дійшло — його дошле планувальник."""
+    await harness.text(CHAT, "INTRO1")
+    await harness.press(CHAT, "consent:yes")
+    tg.fail_next += [RuntimeError("killed")] * 3  # answer, mark_choice, «started» — процес «помер»
+    try:
+        await harness.press(CHAT, "ready")
+    except RuntimeError:
+        pass
+    async with ctx.read() as s:
+        participant = (await s.execute(select(Participant).where(Participant.code == "INTRO1"))).scalar_one()
+    assert participant.status == Status.ACTIVE and participant.intro_sent_at is None
+    scheduler = make_scheduler(ctx)
+    tg.clear()
+    await scheduler.tick()
+    assert tg.texts(CHAT) == []  # ще діє запас часу на живу відправку
+    clock.advance(timedelta(minutes=3))
+    await scheduler.tick()
+    await scheduler.tick()
+    assert tg.texts(CHAT) == [await intro_for(ctx, participant.id)]
 
 
 async def test_full_week_and_final_link(tmp_path: Path) -> None:
@@ -226,6 +280,8 @@ async def test_full_week_and_final_link(tmp_path: Path) -> None:
     assert finals == [ctx.content.t("final_message", url=url)]
     assert sum(s.completed_at is not None for s in sessions) == 6
     assert [s.day for s in sessions if s.missed_at is not None] == [4]
+    # Перше повідомлення групи — одне, одразу після старту.
+    assert tg.texts(CHAT).count(await intro_for(ctx, pid)) == 1
     await close_ctx(ctx)
 
 

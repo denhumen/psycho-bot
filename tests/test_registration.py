@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from app.clock import clock
 from app.context import AppContext
 from app.db.models import AllocationSlot, AllowedCode, Contact, Event, Participant, Status
+from app.domain.allocation import group_of
 from tests.conftest import close_ctx, make_settings, open_ctx
 from tests.fakes import BotHarness, FakeTelegram, fake
 
@@ -98,20 +99,14 @@ async def test_repeated_start_shows_current_step(harness: BotHarness, tg: FakeTe
 async def register_until_ready(harness: BotHarness, chat_id: int, code: str) -> None:
     await harness.text(chat_id, code)
     await harness.press(chat_id, "consent:yes")
-    await harness.press(chat_id, "time:20:00")
 
 
 async def test_full_registration_flow(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
     await register_until_ready(harness, CHAT, "FLOW01")
     content = ctx.content
-    assert tg.texts(CHAT) == [
-        content.t("consent"),
-        content.t("choose_time"),
-        content.t("time_explanation", time="20:00"),
-    ]
+    assert tg.texts(CHAT) == [content.t("consent"), content.t("time_explanation", time="16:00")]
     participant = await participant_by_code(ctx, "FLOW01")
     assert participant is not None and participant.status == Status.CONSENTED
-    assert participant.reminder_time == "20:00"
     async with ctx.read() as s:
         assigned = (
             await s.execute(select(func.count()).select_from(AllocationSlot).where(AllocationSlot.participant_id.is_not(None)))
@@ -119,12 +114,20 @@ async def test_full_registration_flow(harness: BotHarness, tg: FakeTelegram, ctx
     assert assigned == 0  # без «Готовий почати» групи немає
 
     await harness.press(CHAT, "ready")
-    # 02.03 10:00 за Києвом, START_OFFSET_DAYS=1 → 03.03 о 20:00.
-    assert tg.texts(CHAT)[-1] == content.t("started", date="03.03.2026", time="20:00")
     participant = await participant_by_code(ctx, "FLOW01")
     assert participant is not None and participant.status == Status.ACTIVE
-    # Кожна кнопка отримала answer_callback_query, повідомлення з кнопками відредаговано.
-    assert len(tg.callback_answers()) == 3
+    async with ctx.read() as s:
+        group = await group_of(s, participant.id)
+    assert group is not None
+    # 02.03 10:00 за Києвом, START_OFFSET_DAYS=1 → перше нагадування 03.03 о 16:00;
+    # одразу після старту — розгорнута інструкція своєї групи.
+    assert tg.texts(CHAT)[-2:] == [
+        content.t("started", date="03.03.2026", time="16:00"),
+        content.instructions.intro(group),
+    ]
+    assert participant.intro_sent_at == clock.now()
+    # Кожна кнопка отримала answer_callback_query.
+    assert len(tg.callback_answers()) == 2
 
 
 async def test_decline(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
@@ -145,17 +148,16 @@ async def test_double_presses_do_not_duplicate(harness: BotHarness, tg: FakeTele
     await harness.text(CHAT, "TWICE1")
     await harness.press(CHAT, "consent:yes")
     await harness.press(CHAT, "consent:yes")
-    await harness.press(CHAT, "time:20:00")
-    await harness.press(CHAT, "time:20:00")
     await harness.press(CHAT, "ready")
     await harness.press(CHAT, "ready")
     content = ctx.content
-    assert tg.texts(CHAT) == [
+    texts = tg.texts(CHAT)
+    assert texts[:3] == [
         content.t("consent"),
-        content.t("choose_time"),
-        content.t("time_explanation", time="20:00"),
-        content.t("started", date="03.03.2026", time="20:00"),
+        content.t("time_explanation", time="16:00"),
+        content.t("started", date="03.03.2026", time="16:00"),
     ]
+    assert len(texts) == 4  # + одна розгорнута інструкція групи
     async with ctx.read() as s:
         assigned = (
             await s.execute(select(func.count()).select_from(AllocationSlot).where(AllocationSlot.participant_id.is_not(None)))
@@ -163,15 +165,6 @@ async def test_double_presses_do_not_duplicate(harness: BotHarness, tg: FakeTele
         statuses = (await s.execute(select(Event.payload).where(Event.type == "status_changed"))).scalars().all()
     assert assigned == 1
     assert statuses == [{"old": "registered", "new": "consented"}, {"old": "consented", "new": "active"}]
-
-
-async def test_unknown_time_option_is_rejected(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
-    await harness.text(CHAT, "TIME01")
-    await harness.press(CHAT, "consent:yes")
-    await harness.press(CHAT, "time:04:00")
-    participant = await participant_by_code(ctx, "TIME01")
-    assert participant is not None and participant.reminder_time is None
-    assert tg.callback_answers()[-1].text == ctx.content.t("button_outdated")
 
 
 async def test_redelivered_update_is_ignored(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
@@ -224,7 +217,7 @@ async def test_update_interrupted_mid_handler_is_processed_again(
     assert tg2.texts(CHAT) == []
     # Але учасник не застрягає: /start показує наступний крок (вибір часу).
     await BotHarness(restarted).text(CHAT, "/start")
-    assert tg2.texts(CHAT) == [restarted.content.t("choose_time")]
+    assert tg2.texts(CHAT) == [restarted.content.t("time_explanation", time="16:00")]
     await close_ctx(restarted)
 
 
@@ -249,8 +242,11 @@ async def test_started_message_is_same_for_both_groups(tmp_path: Path) -> None:
     async with ctx.read() as s:
         groups = set((await s.execute(select(AllocationSlot.group).where(AllocationSlot.participant_id.is_not(None)))).scalars())
     assert groups == {"A", "B"}
-    sequences = {tuple(tg.texts(6000 + i)) for i in range(8)}
+    # Однакове все, крім останнього повідомлення — розгорнутої інструкції своєї групи.
+    sequences = {tuple(tg.texts(6000 + i)[:-1]) for i in range(8)}
     assert len(sequences) == 1
+    intros = {tg.texts(6000 + i)[-1] for i in range(8)}
+    assert intros == {ctx.content.instructions.intro("A"), ctx.content.instructions.intro("B")}
     await close_ctx(ctx)
 
 

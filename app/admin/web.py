@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from app.admin.auth import csrf_token, get_ctx
-from app.admin.overview import CELL_TITLES, DONE, MISSED, NOT_SENT, WAITING
+from app.admin.overview import CELL_TITLES, DONE, MISSED, NOT_SENT, SKIPPED, WAITING
 from app.clock import clock
 from app.db.models import AdminUser
 from app.domain.stats import unread_count
@@ -40,8 +40,8 @@ def plural(n: int, one: str, few: str, many: str) -> str:
 
 
 templates.env.globals.update(
-    WEEK_CLASS={DONE: "w-done", MISSED: "w-miss", WAITING: "w-wait", NOT_SENT: "w-none"},
-    WEEK_GLYPH={DONE: "✓", MISSED: "✕", WAITING: "", NOT_SENT: ""},
+    WEEK_CLASS={DONE: "w-done", SKIPPED: "w-skip", MISSED: "w-miss", WAITING: "w-wait", NOT_SENT: "w-none"},
+    WEEK_GLYPH={DONE: "✓", SKIPPED: "–", MISSED: "✕", WAITING: "", NOT_SENT: ""},
     CELL_TITLES=CELL_TITLES,
     ROLE_LABELS=ROLE_LABELS,
 )

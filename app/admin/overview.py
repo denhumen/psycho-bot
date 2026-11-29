@@ -10,8 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import Message, Participant, Status, StudySession
 from app.domain.sessions import DAYS
 
-DONE, MISSED, WAITING, NOT_SENT = "●", "✕", "○", "·"
-CELL_TITLES = {DONE: "пройдено", MISSED: "пропущено", WAITING: "надіслано, очікує", NOT_SENT: "ще не надіслано"}
+DONE, SKIPPED, MISSED, WAITING, NOT_SENT = "●", "–", "✕", "○", "·"
+CELL_TITLES = {
+    DONE: "виконано",
+    SKIPPED: "не планував",
+    MISSED: "без відповіді",
+    WAITING: "надіслано, очікує",
+    NOT_SENT: "ще не надіслано",
+}
 
 
 def cell(study_session: StudySession | None, now: datetime) -> str:
@@ -19,6 +25,8 @@ def cell(study_session: StudySession | None, now: datetime) -> str:
         return MISSED if study_session is not None and study_session.missed_at is not None else NOT_SENT
     if study_session.completed_at is not None:
         return DONE
+    if study_session.skipped_at is not None:
+        return SKIPPED
     if study_session.missed_at is not None or study_session.deadline <= now:
         return MISSED
     return WAITING
@@ -48,7 +56,7 @@ class Row:
     @property
     def missed_streak(self) -> bool:
         """«Пропустили 2+ дні поспіль»: дві останні закриті сесії — пропущені."""
-        closed = [c for c in self.cells if c in (DONE, MISSED)]
+        closed = [c for c in self.cells if c in (DONE, SKIPPED, MISSED)]
         return len(closed) >= 2 and closed[-1] == MISSED and closed[-2] == MISSED
 
     @property

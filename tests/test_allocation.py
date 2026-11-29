@@ -1,6 +1,6 @@
 import asyncio
 from collections import Counter
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -114,40 +114,37 @@ async def test_50_concurrent_without_process_lock(ctx: AppContext) -> None:
 
 
 def test_session_times_regular() -> None:
-    times = session_times(date(2026, 5, 4), "18:00", KYIV)
+    times = session_times(date(2026, 5, 4), "16:00", KYIV)
     assert len(times) == 7
-    # Влітку Київ = UTC+3.
-    assert times[0][0] == datetime(2026, 5, 4, 15, 0, tzinfo=UTC)
-    assert times[6][0] == datetime(2026, 5, 10, 15, 0, tzinfo=UTC)
-    for (scheduled, deadline), (next_scheduled, _) in zip(times, times[1:]):
-        assert deadline == next_scheduled
-    assert times[6][1] == times[6][0] + timedelta(hours=24)
+    # Влітку Київ = UTC+3: 16:00 = 13:00 UTC, північ = 21:00 UTC попереднього дня.
+    assert times[0] == (datetime(2026, 5, 4, 13, 0, tzinfo=UTC), datetime(2026, 5, 4, 21, 0, tzinfo=UTC))
+    assert times[6][0] == datetime(2026, 5, 10, 13, 0, tzinfo=UTC)
+    for scheduled, deadline in times:
+        assert deadline.astimezone(KYIV).time() == time(0, 0)
+        assert deadline - scheduled == timedelta(hours=8)
 
 
 def test_session_times_across_spring_forward() -> None:
     # 29.03.2026 о 03:00 Київ переходить на UTC+3.
-    times = session_times(date(2026, 3, 26), "09:00", KYIV)
+    times = session_times(date(2026, 3, 26), "16:00", KYIV)
     scheduled = [s for s, _ in times]
-    assert scheduled[:3] == [datetime(2026, 3, d, 7, 0, tzinfo=UTC) for d in (26, 27, 28)]
-    assert scheduled[3:] == [
-        datetime(2026, 3, 29, 6, 0, tzinfo=UTC),
-        datetime(2026, 3, 30, 6, 0, tzinfo=UTC),
-        datetime(2026, 3, 31, 6, 0, tzinfo=UTC),
-        datetime(2026, 4, 1, 6, 0, tzinfo=UTC),
+    assert scheduled[:3] == [datetime(2026, 3, d, 14, 0, tzinfo=UTC) for d in (26, 27, 28)]
+    assert scheduled[3:] == [datetime(2026, 3, d, 13, 0, tzinfo=UTC) for d in (29, 30, 31)] + [
+        datetime(2026, 4, 1, 13, 0, tzinfo=UTC)
     ]
-    assert times[2][1] - times[2][0] == timedelta(hours=23)
-    for s in scheduled:
-        assert s.astimezone(KYIV).hour == 9
+    # День 3 (28.03) закривається о 00:00 29.03, ще за зимовим часом.
+    assert times[2][1] == datetime(2026, 3, 28, 22, 0, tzinfo=UTC)
+    for s, d in times:
+        assert s.astimezone(KYIV).hour == 16 and d.astimezone(KYIV).time() == time(0, 0)
 
 
 def test_session_times_across_fall_back() -> None:
     # 25.10.2026 о 04:00 Київ повертається на UTC+2.
-    times = session_times(date(2026, 10, 22), "21:00", KYIV)
-    for scheduled, _ in times:
-        assert scheduled.astimezone(KYIV).hour == 21
-    assert times[2][0] == datetime(2026, 10, 24, 18, 0, tzinfo=UTC)
-    assert times[3][0] == datetime(2026, 10, 25, 19, 0, tzinfo=UTC)
-    assert times[2][1] - times[2][0] == timedelta(hours=25)
+    times = session_times(date(2026, 10, 22), "16:00", KYIV)
+    for scheduled, deadline in times:
+        assert scheduled.astimezone(KYIV).hour == 16 and deadline.astimezone(KYIV).time() == time(0, 0)
+    assert times[2][0] == datetime(2026, 10, 24, 13, 0, tzinfo=UTC)
+    assert times[3][0] == datetime(2026, 10, 25, 14, 0, tzinfo=UTC)
 
 
 # --- старт учасника --------------------------------------------------------
@@ -155,10 +152,10 @@ def test_session_times_across_fall_back() -> None:
 
 async def test_start_participant_creates_sessions_once(ctx: AppContext) -> None:
     # 2026-03-02 08:00 UTC = 10:00 у Києві; START_OFFSET_DAYS=1 → старт 03.03.
-    pid = await add_participant(ctx.db, "START1", status=Status.CONSENTED, reminder_time="20:00")
+    pid = await add_participant(ctx.db, "START1", status=Status.CONSENTED)
     result = await start_participant(ctx, pid)
     assert result is not None and result.started_now
-    assert result.first_instruction_at == datetime(2026, 3, 3, 18, 0, tzinfo=UTC)
+    assert result.first_instruction_at == datetime(2026, 3, 3, 14, 0, tzinfo=UTC)  # 16:00 за Києвом
 
     again = await start_participant(ctx, pid)
     assert again is not None and not again.started_now
@@ -170,6 +167,7 @@ async def test_start_participant_creates_sessions_once(ctx: AppContext) -> None:
         assert participant.status == Status.ACTIVE
         assert participant.start_date == date(2026, 3, 3)
         assert participant.randomized_at == clock.now()
+        assert participant.reminder_time == "16:00"
         sessions = (await s.execute(select(StudySession).where(StudySession.participant_id == pid))).scalars().all()
         assert sorted(x.day for x in sessions) == list(range(1, 8))
         events = (await s.execute(select(Event).where(Event.participant_id == pid))).scalars().all()
@@ -179,11 +177,11 @@ async def test_start_participant_creates_sessions_once(ctx: AppContext) -> None:
     assert [e.payload for e in events if e.type == "status_changed"] == [{"old": "consented", "new": "active"}]
 
 
-async def test_start_requires_consent_and_time(ctx: AppContext) -> None:
+async def test_start_requires_consent(ctx: AppContext) -> None:
     registered = await add_participant(ctx.db, "REG001")
-    no_time = await add_participant(ctx.db, "NOTIME", status=Status.CONSENTED)
+    declined = await add_participant(ctx.db, "NOPE01", status=Status.DECLINED)
     assert await start_participant(ctx, registered) is None
-    assert await start_participant(ctx, no_time) is None
+    assert await start_participant(ctx, declined) is None
     async with ctx.read() as s:
         taken = (
             await s.execute(select(func.count()).select_from(AllocationSlot).where(AllocationSlot.participant_id.is_not(None)))
@@ -193,7 +191,7 @@ async def test_start_requires_consent_and_time(ctx: AppContext) -> None:
 
 async def test_dev_day_minutes_schedule(tmp_path: Path) -> None:
     ctx = open_ctx(make_settings(tmp_path, dev_day_minutes=5, start_offset_days=0))
-    pid = await add_participant(ctx.db, "DEV001", status=Status.CONSENTED, reminder_time="09:00")
+    pid = await add_participant(ctx.db, "DEV001", status=Status.CONSENTED)
     await start_participant(ctx, pid)
     async with ctx.read() as s:
         sessions = (

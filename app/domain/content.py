@@ -9,7 +9,6 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints, ValidationError, model_validator
 
-from app.domain.sessions import DAYS
 
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 # Ідентифікатори йдуть у callback_data (ліміт Telegram — 64 байти).
@@ -24,22 +23,32 @@ class ContentError(RuntimeError):
 # --- інструкції ------------------------------------------------------------
 
 
-class Instructions(RootModel[dict[str, dict[str, NonEmpty]]]):
+class GroupInstructions(BaseModel):
+    """Тексти однієї групи: «Перше повідомлення» після старту і щоденне нагадування."""
+
+    model_config = ConfigDict(extra="forbid")
+    intro: NonEmpty
+    daily: NonEmpty
+
+
+class Instructions(RootModel[dict[str, GroupInstructions]]):
+    """A — експериментальна група, B — контрольна (див. DECISIONS.md)."""
+
     @model_validator(mode="after")
     def _shape(self) -> "Instructions":
         if set(self.root) != {"A", "B"}:
             raise ValueError(f"мають бути рівно групи A і B, знайдено: {sorted(self.root)}")
-        expected = {str(day) for day in range(1, DAYS + 1)}
-        for group, days in self.root.items():
-            if set(days) != expected:
-                raise ValueError(f"група {group}: мають бути дні 1–{DAYS}, знайдено: {sorted(days, key=str)}")
         return self
 
+    def intro(self, group: str) -> str:
+        return self.root[group].intro
+
     def text(self, group: str, day: int) -> str:
-        return self.root[group][str(day)]
+        """Щоденне повідомлення групи (однакове для днів 1–7)."""
+        return self.root[group].daily
 
 
-# --- чек-ін ----------------------------------------------------------------
+# --- кнопки дня (checkin.json) --------------------------------------------
 
 
 class Option(BaseModel):
@@ -89,6 +98,11 @@ class ScaleQuestion(BaseModel):
 
 Question = Annotated[ChoiceQuestion | ScaleQuestion, Field(discriminator="type")]
 
+# Кнопки дня: «виконано» і «сьогодні не планую». Підписи — у checkin.json.
+DAY_QUESTION = "result"
+DAY_DONE, DAY_SKIP = "done", "skip"
+DAY_VALUES = (DAY_DONE, DAY_SKIP)
+
 
 class Checkin(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -99,7 +113,21 @@ class Checkin(BaseModel):
         ids = [q.id for q in self.questions]
         if len(ids) != len(set(ids)):
             raise ValueError("id питань мають бути унікальні")
+        day = self.by_id(DAY_QUESTION)
+        if len(self.questions) != 1 or not isinstance(day, ChoiceQuestion) or {
+            o.value for o in day.options
+        } != set(DAY_VALUES):
+            raise ValueError(
+                f'має бути одне питання id "{DAY_QUESTION}" типу choice з варіантами {", ".join(DAY_VALUES)} '
+                "(кнопки під щоденним повідомленням)"
+            )
         return self
+
+    @property
+    def day(self) -> ChoiceQuestion:
+        question = self.by_id(DAY_QUESTION)
+        assert isinstance(question, ChoiceQuestion)
+        return question
 
     def by_id(self, question_id: str) -> ChoiceQuestion | ScaleQuestion | None:
         return next((q for q in self.questions if q.id == question_id), None)
@@ -114,7 +142,6 @@ REQUIRED_PLACEHOLDERS = {
     "started": {"date", "time"},
     "final_message": {"url"},
     "help": {"support"},
-    "time_changed": {"time"},
     "status_ready": {"time"},
     "status_waiting": {"date", "time"},
     "status_active": {"day", "today", "time"},
@@ -230,15 +257,15 @@ class Texts(BaseModel):
     btn_consent_yes: TextValue
     btn_consent_no: TextValue
     consent_declined: TextValue
-    choose_time: TextValue
     time_explanation: TextValue
     btn_ready: TextValue
     started: TextValue
-    btn_checkin: TextValue
-    checkin_thanks: TextValue
+    day_done: TextValue
+    day_skipped: TextValue
     checkin_expired: TextValue
     checkin_already_done: TextValue
     auto_reminder: TextValue
+    auto_reminder_2: TextValue
     final_message: TextValue
     help: TextValue
     stop_confirm: TextValue
@@ -247,9 +274,6 @@ class Texts(BaseModel):
     stopped: TextValue
     stop_cancelled: TextValue
     stop_unavailable: TextValue
-    time_choose_new: TextValue
-    time_changed: TextValue
-    time_unavailable: TextValue
     free_text_ack: TextValue
     free_text_ack_active: TextValue
     media_not_supported: TextValue
@@ -260,6 +284,7 @@ class Texts(BaseModel):
     status_active: TextValue
     status_today_done: TextValue
     status_today_pending: TextValue
+    status_today_skipped: TextValue
     status_today_missed: TextValue
     status_completed: TextValue
     status_declined: TextValue

@@ -10,6 +10,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+MAX_REMINDERS = 2
+
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -32,9 +34,12 @@ class Settings(BaseSettings):
 
     code_validation: Literal["whitelist", "open"] = "whitelist"
     code_regex: str = r"^[A-Za-zА-Яа-яІіЇїЄєҐґ0-9_-]{4,32}$"
-    reminder_time_options: str = "09:00,12:00,15:00,18:00,20:00,21:00"
+    # Щоденне повідомлення — для всіх о цій годині (за TIMEZONE).
+    daily_time: str = "16:00"
     start_offset_days: int = 1
-    auto_reminder_after_hours: float = 3
+    # Нагадування, якщо учасник ще не натиснув кнопку дня: через N годин після щоденного
+    # повідомлення (не більше двох). Порожньо — нагадувань немає.
+    reminder_offsets_hours: str = "2,4"
     post_survey_url_template: str = ""
 
     admin_chat_id: int | None = None
@@ -58,21 +63,23 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("backup_time", "digest_time")
+    @field_validator("backup_time", "digest_time", "daily_time")
     @classmethod
     def _check_hhmm(cls, value: str) -> str:
         parse_hhmm(value)
         return value.strip()
 
-    @field_validator("reminder_time_options")
+    @field_validator("reminder_offsets_hours")
     @classmethod
-    def _check_options(cls, value: str) -> str:
-        options = [item.strip() for item in value.split(",") if item.strip()]
-        if not options:
-            raise ValueError("REMINDER_TIME_OPTIONS не може бути порожнім")
-        for item in options:
-            parse_hhmm(item)
-        return ",".join(options)
+    def _check_offsets(cls, value: str) -> str:
+        items = [item.strip() for item in value.split(",") if item.strip()]
+        try:
+            offsets = [float(item) for item in items]
+        except ValueError as exc:
+            raise ValueError("REMINDER_OFFSETS_HOURS — числа через кому, напр. 2,4") from exc
+        if len(offsets) > MAX_REMINDERS or any(o <= 0 for o in offsets) or offsets != sorted(set(offsets)):
+            raise ValueError(f"REMINDER_OFFSETS_HOURS — до {MAX_REMINDERS} додатних чисел за зростанням")
+        return ",".join(items)
 
     @field_validator("code_regex")
     @classmethod
@@ -97,8 +104,10 @@ class Settings(BaseSettings):
             raise ValueError("ALLOCATION_INITIAL_BLOCKS має бути ≥ 1")
         if self.start_offset_days < 0:
             raise ValueError("START_OFFSET_DAYS має бути ≥ 0")
-        if self.auto_reminder_after_hours < 0:
-            raise ValueError("AUTO_REMINDER_AFTER_HOURS має бути ≥ 0")
+        daily = parse_hhmm(self.daily_time)
+        last = max(self.reminder_offsets, default=0.0)
+        if daily.hour * 60 + daily.minute + last * 60 >= 24 * 60:
+            raise ValueError("останнє нагадування (DAILY_TIME + REMINDER_OFFSETS_HOURS) має бути до півночі")
         if self.dev_day_minutes is not None and self.dev_day_minutes < 1:
             raise ValueError("DEV_DAY_MINUTES має бути ≥ 1 або порожнім")
         if self.post_survey_url_template and "{code}" not in self.post_survey_url_template:
@@ -110,8 +119,8 @@ class Settings(BaseSettings):
         return ZoneInfo(self.timezone)
 
     @cached_property
-    def reminder_times(self) -> list[str]:
-        return self.reminder_time_options.split(",")
+    def reminder_offsets(self) -> list[float]:
+        return [float(item) for item in self.reminder_offsets_hours.split(",") if item]
 
     @cached_property
     def code_pattern(self) -> re.Pattern[str]:

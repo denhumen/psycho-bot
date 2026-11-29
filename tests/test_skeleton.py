@@ -19,11 +19,11 @@ from tests.fakes import make_bot
 
 
 def test_settings_parse_lists_and_empty_ids(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("REMINDER_TIME_OPTIONS", " 09:00, 21:30 ")
+    monkeypatch.setenv("REMINDER_OFFSETS_HOURS", " 1.5, 3 ")
     monkeypatch.setenv("BACKUP_CHAT_ID", "")
     monkeypatch.setenv("ADMIN_CHAT_ID", "-100123")
     s = Settings(_env_file=None)  # type: ignore[call-arg]
-    assert s.reminder_times == ["09:00", "21:30"]
+    assert s.reminder_offsets == [1.5, 3.0] and s.daily_time == "16:00"
     assert s.backup_chat_id is None
     assert s.admin_chat_id == -100123
 
@@ -31,7 +31,10 @@ def test_settings_parse_lists_and_empty_ids(tmp_path: Path, monkeypatch: pytest.
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"reminder_time_options": "9:00"},
+        {"daily_time": "9:00"},
+        {"reminder_offsets_hours": "4,2"},
+        {"reminder_offsets_hours": "1,2,3"},
+        {"daily_time": "21:00"},  # друге нагадування (+4 год) — уже після півночі
         {"backup_time": "25:00"},
         {"allocation_block_size": 3},
         {"post_survey_url_template": "https://example.com/no-code"},

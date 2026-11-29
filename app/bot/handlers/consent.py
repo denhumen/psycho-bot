@@ -29,10 +29,10 @@ async def on_consent(callback: CallbackQuery, ctx: AppContext) -> None:
     if agreed:
         await ctx.sender.send(
             chat_id,
-            content.t("choose_time"),
+            content.t("time_explanation", time=ctx.settings.daily_time),
             participant_id=participant_id,
-            text_key="choose_time",
-            reply_markup=keyboards.reminder_times(ctx.settings.reminder_times),
+            text_key="time_explanation",
+            reply_markup=keyboards.ready(content),
         )
     else:
         await ctx.sender.send(

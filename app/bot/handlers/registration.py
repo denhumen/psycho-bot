@@ -2,6 +2,7 @@ from aiogram import F, Router
 from aiogram.types import CallbackQuery
 
 from app.bot import keyboards
+from app.bot.intro import send_intro
 from app.bot.handlers.common import answer
 from app.bot.views import local_date_time, send_status
 from app.context import AppContext
@@ -54,6 +55,8 @@ async def on_ready(callback: CallbackQuery, ctx: AppContext) -> None:
             participant_id=participant.id,
             text_key="started",
         )
+        # Розгорнута інструкція своєї групи — одразу; якщо процес упаде, її дошле планувальник.
+        await send_intro(ctx, participant.id, chat_id)
 
 
 def make_router() -> Router:

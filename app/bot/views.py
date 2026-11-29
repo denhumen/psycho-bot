@@ -33,10 +33,8 @@ async def build_status(ctx: AppContext, participant_id: int) -> tuple[str, str, 
     status = participant.status
     if status == Status.REGISTERED:
         return content.t("consent"), "consent", keyboards.consent(content)
-    if status == Status.CONSENTED and participant.reminder_time is None:
-        return content.t("choose_time"), "choose_time", keyboards.reminder_times(ctx.settings.reminder_times)
     if status == Status.CONSENTED:
-        text = content.t("time_explanation", time=participant.reminder_time)
+        text = content.t("time_explanation", time=ctx.settings.daily_time)
         return text, "time_explanation", keyboards.ready(content)
     if status == Status.ACTIVE:
         sent = [s for s in sessions if s.sent_at is not None]
@@ -47,12 +45,14 @@ async def build_status(ctx: AppContext, participant_id: int) -> tuple[str, str, 
         markup = None
         if latest.completed_at is not None:
             today = content.t("status_today_done")
+        elif latest.skipped_at is not None:
+            today = content.t("status_today_skipped")
         elif latest.missed_at is not None or latest.deadline <= clock.now():
             today = content.t("status_today_missed")
         else:
             today = content.t("status_today_pending")
-            markup = keyboards.checkin_start(content, latest.id)
-        text = content.t("status_active", day=latest.day, today=today, time=participant.reminder_time)
+            markup = keyboards.day_buttons(content, latest.id)
+        text = content.t("status_active", day=latest.day, today=today, time=ctx.settings.daily_time)
         return text, "status_active", markup
     if status == Status.COMPLETED:
         url = post_survey_url(ctx.settings, participant.code)

@@ -58,12 +58,13 @@ async def build_export(session: AsyncSession, settings: Settings, content: Conte
     files["participants.csv"] = _csv(
         [
             "code", "group", "status", "reminder_time", "start_date", "created_at", "consented_at",
-            "randomized_at", "completed_at", "withdrawn_at", "post_survey_sent_at", "last_activity_at", "bot_blocked",
+            "randomized_at", "intro_sent_at", "completed_at", "withdrawn_at", "post_survey_sent_at", "last_activity_at",
+            "bot_blocked",
         ],
         [
             [
                 p.code, groups.get(p.id), p.status, p.reminder_time, p.start_date, p.created_at, p.consented_at,
-                p.randomized_at, p.completed_at, p.withdrawn_at, p.post_survey_sent_at, p.last_activity_at,
+                p.randomized_at, p.intro_sent_at, p.completed_at, p.withdrawn_at, p.post_survey_sent_at, p.last_activity_at,
                 p.bot_blocked,
             ]
             for p in participants
@@ -71,10 +72,11 @@ async def build_export(session: AsyncSession, settings: Settings, content: Conte
         settings,
     )
     files["sessions.csv"] = _csv(
-        ["code", "day", "scheduled_for", "deadline", "sent_at", "reminder_sent_at", "completed_at", "missed_at"],
+        ["code", "day", "scheduled_for", "deadline", "sent_at", "reminder_sent_at", "reminder2_sent_at",
+         "completed_at", "skipped_at", "missed_at"],
         [
             [codes[s.participant_id], s.day, s.scheduled_for, s.deadline, s.sent_at, s.reminder_sent_at,
-             s.completed_at, s.missed_at]
+             s.reminder2_sent_at, s.completed_at, s.skipped_at, s.missed_at]
             for s in sessions
         ],
         settings,
@@ -96,9 +98,9 @@ async def build_export(session: AsyncSession, settings: Settings, content: Conte
     for a in answers:
         by_session[a.session_id][a.question_id] = a.value
     files["checkin_answers_wide.csv"] = _csv(
-        ["code", "day", "completed_at", "missed_at", *question_ids, *extra],
+        ["code", "day", "completed_at", "skipped_at", "missed_at", *question_ids, *extra],
         [
-            [codes[s.participant_id], s.day, s.completed_at, s.missed_at,
+            [codes[s.participant_id], s.day, s.completed_at, s.skipped_at, s.missed_at,
              *[by_session[s.id].get(q) for q in [*question_ids, *extra]]]
             for s in sessions
         ],

@@ -12,10 +12,11 @@
     <span class="d7-date">{{ short_day(s.scheduled_for) }}</span>
     <div class="d7-res">
       {% for label, value in d.answers %}<span>{{ label }} <b>{{ value }}</b></span>{% endfor %}
-      {% if s.completed_at %}<span>Пройдено {{ local(s.completed_at, "%H:%M") }}</span>
-      {% elif d.state == "✕" %}<span>Пропущено</span>
+      {% if s.completed_at %}<span>Виконано {{ local(s.completed_at, "%H:%M") }}</span>
+      {% elif s.skipped_at %}<span>Не планував, {{ local(s.skipped_at, "%H:%M") }}</span>
+      {% elif d.state == "✕" %}<span>Без відповіді</span>
       {% elif d.state == "○" %}<span>Відкрито до {{ local(s.deadline, "%d.%m, %H:%M") }}</span>
-        {% if s.reminder_sent_at %}<span>Нагадування {{ local(s.reminder_sent_at, "%H:%M") }}</span>{% endif %}
+        {% if s.reminder_sent_at %}<span>Нагадування {{ local(s.reminder_sent_at, "%H:%M") }}{% if s.reminder2_sent_at %} і {{ local(s.reminder2_sent_at, "%H:%M") }}{% endif %}</span>{% endif %}
       {% else %}<span>о {{ local(s.scheduled_for, "%H:%M") }}</span>{% endif %}
     </div>
   </div>

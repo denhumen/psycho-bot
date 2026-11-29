@@ -136,11 +136,13 @@ def build_chat(
         hhmm = m.created_at.astimezone(tz).strftime("%H:%M")
         if m.kind == Kind.INSTRUCTION:
             # Інваріант 8: текст інструкції в адмінці не показується.
-            items.append(ChatItem(m.created_at, "sys", f"Інструкція, день {m.session_day}, {hhmm}", icon="doc"))
+            label = f"Інструкція, день {m.session_day}" if m.session_day else "Перше повідомлення з інструкцією"
+            items.append(ChatItem(m.created_at, "sys", f"{label}, {hhmm}", icon="doc"))
         elif m.kind == Kind.AUTO_REMINDER:
-            items.append(ChatItem(m.created_at, "sys", f"Авто-нагадування, {hhmm}"))
-        elif m.kind == Kind.CHECKIN or m.text_key == "checkin_thanks":
-            continue  # питання опитування показуються одним рядком «Опитування пройдено»
+            number = 2 if m.text_key == "auto_reminder_2" else 1
+            items.append(ChatItem(m.created_at, "sys", f"Нагадування {number}, {hhmm}"))
+        elif m.text_key in ("day_done", "day_skipped"):
+            continue  # відповідь дня показується одним системним рядком нижче
         elif m.direction == "in":
             unread = m.read_by_admin_at is None
             items.append(ChatItem(m.created_at, "msg", m.text, direction="in", author="Учасник", unread=unread))
@@ -152,7 +154,10 @@ def build_chat(
     for s in sessions:
         if s.completed_at is not None:
             hhmm = s.completed_at.astimezone(tz).strftime("%H:%M")
-            items.append(ChatItem(s.completed_at, "sys", f"Опитування дня {s.day} пройдено, {hhmm}"))
+            items.append(ChatItem(s.completed_at, "sys", f"День {s.day} виконано, {hhmm}"))
+        elif s.skipped_at is not None:
+            hhmm = s.skipped_at.astimezone(tz).strftime("%H:%M")
+            items.append(ChatItem(s.skipped_at, "sys", f"День {s.day}: сьогодні не планує, {hhmm}"))
     items.sort(key=lambda item: item.at)
     return items
 

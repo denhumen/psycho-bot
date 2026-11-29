@@ -1,12 +1,9 @@
 """Inline-клавіатури. Кожна callback_data самодостатня:
-consent:yes|no, time:HH:MM, ready, cs:{session_id}, ci:{session_id}:{question_id}:{value}, stop:yes|no."""
+consent:yes|no, ready, day:{session_id}:{done|skip}, stop:yes|no."""
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from app.domain.content import ChoiceQuestion, Content, ScaleQuestion
-
-SCALE_PER_ROW = 5
-TIMES_PER_ROW = 3
+from app.domain.content import Content
 
 
 def _button(text: str, data: str) -> InlineKeyboardButton:
@@ -22,27 +19,15 @@ def consent(content: Content) -> InlineKeyboardMarkup:
     )
 
 
-def reminder_times(options: list[str]) -> InlineKeyboardMarkup:
-    buttons = [_button(option, f"time:{option}") for option in options]
-    rows = [buttons[i : i + TIMES_PER_ROW] for i in range(0, len(buttons), TIMES_PER_ROW)]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
 def ready(content: Content) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[_button(content.t("btn_ready"), "ready")]])
 
 
-def checkin_start(content: Content, session_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[_button(content.t("btn_checkin"), f"cs:{session_id}")]])
-
-
-def question(q: ChoiceQuestion | ScaleQuestion, session_id: int) -> InlineKeyboardMarkup:
-    buttons = [_button(label, f"ci:{session_id}:{q.id}:{value}") for value, label in q.choices()]
-    if isinstance(q, ScaleQuestion):
-        rows = [buttons[i : i + SCALE_PER_ROW] for i in range(0, len(buttons), SCALE_PER_ROW)]
-    else:
-        rows = [[button] for button in buttons]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+def day_buttons(content: Content, session_id: int) -> InlineKeyboardMarkup:
+    """Під щоденним повідомленням і нагадуваннями: «Сьогодні виконано» / «Сьогодні не планую»."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_button(label, f"day:{session_id}:{value}")] for value, label in content.checkin.day.choices()]
+    )
 
 
 def stop(content: Content) -> InlineKeyboardMarkup:

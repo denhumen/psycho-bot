@@ -89,6 +89,8 @@ class Participant(Created, Base):
     completed_at: Mapped[datetime | None]
     withdrawn_at: Mapped[datetime | None]
     post_survey_sent_at: Mapped[datetime | None]
+    # «Перше повідомлення» (розгорнута інструкція групи) після «Готовий почати».
+    intro_sent_at: Mapped[datetime | None]
     last_activity_at: Mapped[datetime | None]
     bot_blocked: Mapped[bool] = mapped_column(default=False)
 
@@ -129,7 +131,10 @@ class StudySession(Created, Base):
     deadline: Mapped[datetime]
     sent_at: Mapped[datetime | None]
     reminder_sent_at: Mapped[datetime | None]
+    reminder2_sent_at: Mapped[datetime | None]
     completed_at: Mapped[datetime | None]
+    # Учасник натиснув «Сьогодні не планую».
+    skipped_at: Mapped[datetime | None]
     missed_at: Mapped[datetime | None]
 
 

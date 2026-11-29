@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import Response
 
 from app.admin.auth import current_admin, get_ctx, require_owner
-from app.admin.overview import DONE, MISSED, WAITING, Row, load_rows
+from app.admin.overview import DONE, MISSED, SKIPPED, WAITING, Row, load_rows
 from app.admin.web import flash, redirect, render
 from app.clock import clock
 from app.db.models import AdminUser, Status
@@ -21,6 +21,7 @@ class DayAdherence:
     day: int
     sent: int
     done: int
+    skipped: int
     missed: int
     open: int
     base: int
@@ -30,7 +31,8 @@ class DayAdherence:
 
     @property
     def rest_pct(self) -> float:
-        return max(0.0, round(100 - self.pct(self.done) - self.pct(self.missed) - self.pct(self.open), 1))
+        used = self.pct(self.done) + self.pct(self.skipped) + self.pct(self.missed) + self.pct(self.open)
+        return max(0.0, round(100 - used, 1))
 
 
 def flow(rows: list[Row]) -> dict[str, int]:
@@ -67,6 +69,7 @@ def adherence(rows: list[Row]) -> list[DayAdherence]:
                 day=index + 1,
                 sent=sent,
                 done=cells.count(DONE),
+                skipped=cells.count(SKIPPED),
                 missed=cells.count(MISSED),
                 open=cells.count(WAITING),
                 base=len(randomized),

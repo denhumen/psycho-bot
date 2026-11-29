@@ -82,8 +82,7 @@ async def test_export_zip(tmp_path: Path) -> None:
     clock.advance(timedelta(days=1, hours=10))
     await Scheduler(ctx).tick()
     s1 = await get_session(ctx, pid, 1)
-    await harness.press(2001, f"ci:{s1.id}:did_write:partly")
-    await harness.press(2001, f"ci:{s1.id}:mood:6")
+    await harness.press(2001, f"day:{s1.id}:skip")
     await harness.text(2001, "питання")
 
     with admin_client(settings) as (client, _):
@@ -101,12 +100,13 @@ async def test_export_zip(tmp_path: Path) -> None:
     assert len(read_csv(archive, "sessions.csv")) == 7
     wide = read_csv(archive, "checkin_answers_wide.csv")
     assert len(wide) == 7
-    assert (wide[0]["day"], wide[0]["did_write"], wide[0]["mood"]) == ("1", "partly", "6")
-    assert wide[1]["did_write"] == ""
-    assert len(read_csv(archive, "checkin_answers.csv")) == 2
+    assert (wide[0]["day"], wide[0]["result"]) == ("1", "skip") and wide[0]["skipped_at"]
+    assert wide[1]["result"] == ""
+    assert len(read_csv(archive, "checkin_answers.csv")) == 1
     messages = read_csv(archive, "messages.csv")
     instruction = [m for m in messages if m["kind"] == "instruction"]
-    assert len(instruction) == 1 and instruction[0]["text"] == ""
+    # Перше повідомлення групи і щоденне повідомлення дня 1 — обидва без тексту в експорті.
+    assert len(instruction) == 2 and all(m["text"] == "" for m in instruction)
     assert any(m["text"] == "питання" for m in messages)
     assert "chat_id" not in archive.read("messages.csv").decode("utf-8-sig")
     events = read_csv(archive, "events.csv")

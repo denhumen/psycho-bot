@@ -35,7 +35,7 @@
 <div class="tiles compact" aria-label="Потребує уваги">
   {% for href, n, t, d in [
       ("/participants?flag=unread", attention.unread, "Чекають на відповідь", "непрочитані повідомлення"),
-      ("/participants?flag=not_done_today", attention.not_done_today, "Не пройшли сьогодні", "опитування ще відкрите"),
+      ("/participants?flag=not_done_today", attention.not_done_today, "Не позначили сьогодні", "день ще відкритий"),
       ("/participants?flag=missed_streak", attention.missed_streak, "Пропустили 2+ дні", "поспіль, поточна серія"),
       ("/participants?flag=blocked", attention.blocked, "Заблокували бота", "повідомлення не доходять"),
   ] %}
@@ -50,7 +50,7 @@
     <span class="b-ok" style="width: {{ (today.done / base * 100)|round(1) }}%"></span>
     <span class="b-wait" style="width: {{ (today.open / base * 100)|round(1) }}%"></span>
   </div>
-  <div class="legend"><span><i class="sw b-ok"></i>Пройшли опитування {{ today.done }}</span><span><i class="sw b-wait"></i>Очікують {{ today.open }}</span></div>
+  <div class="legend"><span><i class="sw b-ok"></i>Виконали {{ today.done }}</span><span><i class="sw b-wait"></i>Очікують {{ today.open }}</span></div>
 </section>
 
 <section class="panel pad stack" aria-labelledby="f-flow">
@@ -68,16 +68,16 @@
 </section>
 
 <section class="panel pad stack" aria-labelledby="f-days">
-  <div class="row between"><h2 id="f-days">Виконання за днями протоколу</h2><span class="faint small">пройдено з надісланих</span></div>
+  <div class="row between"><h2 id="f-days">Виконання за днями протоколу</h2><span class="faint small">виконано з надісланих</span></div>
   <div class="days">
     {% for d in days %}
     <div class="dayrow"><span class="small muted">День {{ d.day }}</span>
-      <div class="bar thin" role="img" aria-label="День {{ d.day }}: пройдено {{ d.done }}, пропущено {{ d.missed }}, відкрито {{ d.open }}">
-        <span class="b-ok" style="width:{{ d.pct(d.done) }}%"></span><span class="b-bad" style="width:{{ d.pct(d.missed) }}%"></span><span class="b-wait" style="width:{{ d.pct(d.open) }}%"></span><span class="b-faint" style="width:{{ d.rest_pct }}%"></span>
+      <div class="bar thin" role="img" aria-label="День {{ d.day }}: виконано {{ d.done }}, не планували {{ d.skipped }}, без відповіді {{ d.missed }}, відкрито {{ d.open }}">
+        <span class="b-ok" style="width:{{ d.pct(d.done) }}%"></span><span class="b-skip" style="width:{{ d.pct(d.skipped) }}%"></span><span class="b-bad" style="width:{{ d.pct(d.missed) }}%"></span><span class="b-wait" style="width:{{ d.pct(d.open) }}%"></span><span class="b-faint" style="width:{{ d.rest_pct }}%"></span>
       </div>
       <span class="r">{{ d.done }} з {{ d.sent }}</span></div>
     {% endfor %}
   </div>
-  <div class="legend"><span><i class="sw b-ok"></i>Пройдено</span><span><i class="sw b-bad"></i>Пропущено</span><span><i class="sw b-wait"></i>Відкрито зараз</span><span><i class="sw b-faint"></i>Ще не настав або вибув</span></div>
+  <div class="legend"><span><i class="sw b-ok"></i>Виконано</span><span><i class="sw b-skip"></i>Не планували</span><span><i class="sw b-bad"></i>Без відповіді</span><span><i class="sw b-wait"></i>Відкрито зараз</span><span><i class="sw b-faint"></i>Ще не настав або вибув</span></div>
 </section>
 {% endblock %}

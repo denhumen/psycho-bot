@@ -11,6 +11,7 @@ from aiogram.dispatcher.dispatcher import Dispatcher
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import (
     AnswerCallbackQuery,
+    EditMessageReplyMarkup,
     EditMessageText,
     GetMe,
     GetUpdates,
@@ -50,7 +51,7 @@ class FakeTelegram(BaseSession):
                 chat=Chat(id=int(method.chat_id), type="private"),
                 text=getattr(method, "text", None),
             )
-        if isinstance(method, (AnswerCallbackQuery, EditMessageText)):
+        if isinstance(method, (AnswerCallbackQuery, EditMessageText, EditMessageReplyMarkup)):
             return True
         if isinstance(method, GetMe):
             return User(id=123456, is_bot=True, first_name="StudyBot", username="study_test_bot")

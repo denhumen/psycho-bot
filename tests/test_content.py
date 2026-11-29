@@ -27,9 +27,9 @@ def patch_json(path: Path, mutate: Any) -> None:
 
 def test_real_content_is_valid() -> None:
     content = load_content(REAL, "@support")
-    assert content.instructions.text("A", 1)
-    assert content.instructions.text("B", 7)
-    assert [q.id for q in content.checkin.questions] == ["did_write", "mood"]
+    assert content.instructions.intro("A") != content.instructions.intro("B")
+    assert content.instructions.text("A", 1) != content.instructions.text("B", 7)
+    assert [v for v, _ in content.checkin.day.choices()] == ["done", "skip"]
     assert "@support" in content.t("help")
     # Учасники ніколи не бачать службових позначок.
     for key, value in content.texts:
@@ -43,16 +43,23 @@ def test_broken_json(tmp_path: Path) -> None:
         load_content(folder)
 
 
-def test_missing_day(tmp_path: Path) -> None:
+def test_missing_daily_text(tmp_path: Path) -> None:
     folder = copy_content(tmp_path)
-    patch_json(folder / "instructions.json", lambda d: d["B"].pop("7"))
-    with pytest.raises(ContentError, match=r"instructions\.json.*група B: мають бути дні 1–7"):
+    patch_json(folder / "instructions.json", lambda d: d["B"].pop("daily"))
+    with pytest.raises(ContentError, match=r"instructions\.json — B\.daily"):
+        load_content(folder)
+
+
+def test_day_buttons_need_done_and_skip(tmp_path: Path) -> None:
+    folder = copy_content(tmp_path)
+    patch_json(folder / "checkin.json", lambda d: d["questions"][0]["options"].pop())
+    with pytest.raises(ContentError, match=r"checkin\.json.*done, skip"):
         load_content(folder)
 
 
 def test_empty_instruction(tmp_path: Path) -> None:
     folder = copy_content(tmp_path)
-    patch_json(folder / "instructions.json", lambda d: d["A"].update({"3": "   "}))
+    patch_json(folder / "instructions.json", lambda d: d["A"].update({"intro": "   "}))
     with pytest.raises(ContentError, match=r"instructions\.json"):
         load_content(folder)
 

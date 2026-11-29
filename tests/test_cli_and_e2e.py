@@ -105,13 +105,14 @@ async def test_dev_mode_full_path(tmp_path: Path) -> None:
         await scheduler.tick()
         study_session = await get_session(ctx, pid, day)
         assert study_session.sent_at is not None, f"день {day} не надіслано"
-        await harness.press(CHAT, f"cs:{study_session.id}")
-        await harness.press(CHAT, f"ci:{study_session.id}:did_write:yes")
-        await harness.press(CHAT, f"ci:{study_session.id}:mood:{day + 2}")
+        await harness.press(CHAT, f"day:{study_session.id}:{'skip' if day == 3 else 'done'}")
         clock.advance(timedelta(minutes=2))
     await scheduler.tick()
     async with ctx.read() as s:
         participant = await s.get(Participant, pid)
     assert participant is not None and participant.status == Status.COMPLETED
     assert tg.texts(CHAT)[-1] == ctx.content.t("final_message", url="https://forms.example/view?entry.1=FAST01")
+    days = [await get_session(ctx, pid, day) for day in range(1, 8)]
+    assert [d.day for d in days if d.completed_at] == [1, 2, 4, 5, 6, 7]
+    assert [d.day for d in days if d.skipped_at] == [3]
     await close_ctx(ctx)

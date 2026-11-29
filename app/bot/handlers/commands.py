@@ -38,25 +38,6 @@ async def on_help(message: Message, ctx: AppContext) -> None:
     )
 
 
-async def on_time_command(message: Message, ctx: AppContext) -> None:
-    chat_id = message.chat.id
-    participant = await _participant(ctx, chat_id)
-    if participant is None:
-        return
-    if participant.status in (Status.CONSENTED, Status.ACTIVE):
-        await ctx.sender.send(
-            chat_id,
-            ctx.content.t("time_choose_new"),
-            participant_id=participant.id,
-            text_key="time_choose_new",
-            reply_markup=keyboards.reminder_times(ctx.settings.reminder_times),
-        )
-    else:
-        await ctx.sender.send(
-            chat_id, ctx.content.t("time_unavailable"), participant_id=participant.id, text_key="time_unavailable"
-        )
-
-
 async def on_stop_command(message: Message, ctx: AppContext) -> None:
     chat_id = message.chat.id
     participant = await _participant(ctx, chat_id)
@@ -101,7 +82,6 @@ def make_router() -> Router:
     router = Router(name="commands")
     router.message.register(on_status, Command("status"))
     router.message.register(on_help, Command("help"))
-    router.message.register(on_time_command, Command("time"))
     router.message.register(on_stop_command, Command("stop"))
     router.callback_query.register(on_stop_answer, F.data.in_({"stop:yes", "stop:no"}))
     return router
