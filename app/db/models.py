@@ -89,7 +89,7 @@ class Participant(Created, Base):
     completed_at: Mapped[datetime | None]
     withdrawn_at: Mapped[datetime | None]
     post_survey_sent_at: Mapped[datetime | None]
-    # «Перше повідомлення» (розгорнута інструкція групи) після «Готовий почати».
+    # «Перше повідомлення» (розгорнута інструкція групи) одразу після згоди.
     intro_sent_at: Mapped[datetime | None]
     last_activity_at: Mapped[datetime | None]
     bot_blocked: Mapped[bool] = mapped_column(default=False)

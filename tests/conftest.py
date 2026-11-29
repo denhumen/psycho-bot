@@ -90,10 +90,9 @@ def harness(ctx: AppContext) -> BotHarness:
 
 
 async def activate(harness: BotHarness, chat_id: int, code: str) -> int:
-    """Повна реєстрація через бота: код → згода → «Готовий почати»."""
+    """Повна реєстрація через бота: код → «Погоджуюсь» (одразу старт)."""
     await harness.text(chat_id, code)
     await harness.press(chat_id, "consent:yes")
-    await harness.press(chat_id, "ready")
     async with harness.ctx.read() as s:
         participant = (await s.execute(select(Participant).where(Participant.code == code.strip().upper()))).scalar_one()
     assert participant.status == Status.ACTIVE

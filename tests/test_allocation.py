@@ -177,10 +177,22 @@ async def test_start_participant_creates_sessions_once(ctx: AppContext) -> None:
     assert [e.payload for e in events if e.type == "status_changed"] == [{"old": "consented", "new": "active"}]
 
 
-async def test_start_requires_consent(ctx: AppContext) -> None:
-    registered = await add_participant(ctx.db, "REG001")
+async def test_start_from_registered_records_consent(ctx: AppContext) -> None:
+    pid = await add_participant(ctx.db, "REG001")
+    result = await start_participant(ctx, pid)
+    assert result is not None and result.started_now
+    async with ctx.read() as s:
+        participant = await s.get(Participant, pid)
+        events = (await s.execute(select(Event).where(Event.participant_id == pid))).scalars().all()
+    assert participant is not None and participant.consented_at == clock.now()
+    assert [e.payload for e in events if e.type == "status_changed"] == [
+        {"old": "registered", "new": "consented"},
+        {"old": "consented", "new": "active"},
+    ]
+
+
+async def test_start_impossible_after_decline(ctx: AppContext) -> None:
     declined = await add_participant(ctx.db, "NOPE01", status=Status.DECLINED)
-    assert await start_participant(ctx, registered) is None
     assert await start_participant(ctx, declined) is None
     async with ctx.read() as s:
         taken = (

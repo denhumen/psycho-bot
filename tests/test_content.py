@@ -73,8 +73,8 @@ def test_missing_text_key(tmp_path: Path) -> None:
 
 def test_unknown_placeholder(tmp_path: Path) -> None:
     folder = copy_content(tmp_path)
-    patch_json(folder / "texts.json", lambda d: d.update({"started": "Старт {date} о {time} {group}"}))
-    with pytest.raises(ContentError, match=r"started: невідомі підстановки \['group'\]"):
+    patch_json(folder / "texts.json", lambda d: d.update({"day_done": "Старт {date} о {time} {group}"}))
+    with pytest.raises(ContentError, match=r"day_done: невідомі підстановки \['group'\]"):
         load_content(folder)
 
 

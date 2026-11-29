@@ -138,11 +138,8 @@ class Checkin(BaseModel):
 PLACEHOLDERS = {"support", "time", "date", "url", "day", "today"}
 REQUIRED_PLACEHOLDERS = {
     "code_not_found": {"support"},
-    "time_explanation": {"time"},
-    "started": {"date", "time"},
     "final_message": {"url"},
     "help": {"support"},
-    "status_ready": {"time"},
     "status_waiting": {"date", "time"},
     "status_active": {"day", "today", "time"},
     "status_completed": {"url"},
@@ -257,9 +254,6 @@ class Texts(BaseModel):
     btn_consent_yes: TextValue
     btn_consent_no: TextValue
     consent_declined: TextValue
-    time_explanation: TextValue
-    btn_ready: TextValue
-    started: TextValue
     day_done: TextValue
     day_skipped: TextValue
     checkin_expired: TextValue
@@ -278,8 +272,6 @@ class Texts(BaseModel):
     free_text_ack_active: TextValue
     media_not_supported: TextValue
     status_registered: TextValue
-    status_consented: TextValue
-    status_ready: TextValue
     status_waiting: TextValue
     status_active: TextValue
     status_today_done: TextValue

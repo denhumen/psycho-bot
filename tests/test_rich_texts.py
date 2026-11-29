@@ -85,8 +85,8 @@ def test_invalid_rich_text_stops_startup(tmp_path: Path, value: dict[str, Any], 
 
 
 def test_buttons_and_fragments_must_stay_plain(tmp_path: Path) -> None:
-    folder = content_with(tmp_path, btn_ready={"text": "<b>Готовий</b>"})
-    with pytest.raises(ContentError, match="btn_ready: тут дозволено лише звичайний рядок"):
+    folder = content_with(tmp_path, btn_consent_yes={"text": "<b>Так</b>"})
+    with pytest.raises(ContentError, match="btn_consent_yes: тут дозволено лише звичайний рядок"):
         load_content(folder)
 
 

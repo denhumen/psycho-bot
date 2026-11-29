@@ -31,11 +31,8 @@ async def build_status(ctx: AppContext, participant_id: int) -> tuple[str, str, 
         ).scalars().all()
 
     status = participant.status
-    if status == Status.REGISTERED:
+    if status in (Status.REGISTERED, Status.CONSENTED):
         return content.t("consent"), "consent", keyboards.consent(content)
-    if status == Status.CONSENTED:
-        text = content.t("time_explanation", time=ctx.settings.daily_time)
-        return text, "time_explanation", keyboards.ready(content)
     if status == Status.ACTIVE:
         sent = [s for s in sessions if s.sent_at is not None]
         if not sent:

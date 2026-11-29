@@ -8,7 +8,7 @@ from app.clock import clock
 from app.context import AppContext
 from app.db.models import AllocationSlot, AllowedCode, Contact, Event, Participant, Status
 from app.domain.allocation import group_of
-from tests.conftest import close_ctx, make_settings, open_ctx
+from tests.conftest import close_ctx, get_session, make_settings, open_ctx
 from tests.fakes import BotHarness, FakeTelegram, fake
 
 CHAT = 5001
@@ -96,38 +96,42 @@ async def test_repeated_start_shows_current_step(harness: BotHarness, tg: FakeTe
     assert await count(ctx, Participant) == 1
 
 
-async def register_until_ready(harness: BotHarness, chat_id: int, code: str) -> None:
-    await harness.text(chat_id, code)
-    await harness.press(chat_id, "consent:yes")
-
-
 async def test_full_registration_flow(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
-    await register_until_ready(harness, CHAT, "FLOW01")
+    await harness.text(CHAT, "FLOW01")
     content = ctx.content
-    assert tg.texts(CHAT) == [content.t("consent"), content.t("time_explanation", time="16:00")]
+    assert tg.texts(CHAT) == [content.t("consent")]
     participant = await participant_by_code(ctx, "FLOW01")
-    assert participant is not None and participant.status == Status.CONSENTED
-    async with ctx.read() as s:
-        assigned = (
-            await s.execute(select(func.count()).select_from(AllocationSlot).where(AllocationSlot.participant_id.is_not(None)))
-        ).scalar_one()
-    assert assigned == 0  # без «Готовий почати» групи немає
+    assert participant is not None and participant.status == Status.REGISTERED
 
-    await harness.press(CHAT, "ready")
+    await harness.press(CHAT, "consent:yes")
     participant = await participant_by_code(ctx, "FLOW01")
     assert participant is not None and participant.status == Status.ACTIVE
+    assert participant.consented_at == clock.now()
     async with ctx.read() as s:
         group = await group_of(s, participant.id)
     assert group is not None
-    # 02.03 10:00 за Києвом, START_OFFSET_DAYS=1 → перше нагадування 03.03 о 16:00;
-    # одразу після старту — розгорнута інструкція своєї групи.
-    assert tg.texts(CHAT)[-2:] == [
-        content.t("started", date="03.03.2026", time="16:00"),
-        content.instructions.intro(group),
-    ]
+    # Після згоди — лише перше повідомлення своєї групи, нічого більше.
+    assert tg.texts(CHAT) == [content.t("consent"), content.instructions.intro(group)]
     assert participant.intro_sent_at == clock.now()
-    # Кожна кнопка отримала answer_callback_query.
-    assert len(tg.callback_answers()) == 2
+    # 02.03 10:00 за Києвом, START_OFFSET_DAYS=1 → перше щоденне повідомлення 03.03 о 16:00.
+    first = await get_session(ctx, participant.id, 1)
+    assert first.scheduled_for == datetime(2026, 3, 3, 14, 0, tzinfo=UTC)
+    assert len(tg.callback_answers()) == 1
+
+
+async def test_legacy_consented_participant_can_start(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
+    """Хто дав згоду в старій версії, але не натиснув «Готовий почати», стартує тією ж кнопкою або «Погоджуюсь»."""
+    await harness.text(CHAT, "OLD001")
+    async with ctx.db() as s, s.begin():
+        participant = (await s.execute(select(Participant).where(Participant.code == "OLD001"))).scalar_one()
+        participant.status = Status.CONSENTED
+    tg.clear()
+    await harness.text(CHAT, "/start")
+    assert tg.texts(CHAT) == [ctx.content.t("consent")]
+    await harness.press(CHAT, "ready")
+    participant = await participant_by_code(ctx, "OLD001")
+    assert participant is not None and participant.status == Status.ACTIVE
+    assert tg.texts(CHAT)[-1] in {ctx.content.instructions.intro(g) for g in ("A", "B")}
 
 
 async def test_decline(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
@@ -148,16 +152,11 @@ async def test_double_presses_do_not_duplicate(harness: BotHarness, tg: FakeTele
     await harness.text(CHAT, "TWICE1")
     await harness.press(CHAT, "consent:yes")
     await harness.press(CHAT, "consent:yes")
-    await harness.press(CHAT, "ready")
-    await harness.press(CHAT, "ready")
-    content = ctx.content
+    await harness.press(CHAT, "consent:no")
     texts = tg.texts(CHAT)
-    assert texts[:3] == [
-        content.t("consent"),
-        content.t("time_explanation", time="16:00"),
-        content.t("started", date="03.03.2026", time="16:00"),
-    ]
-    assert len(texts) == 4  # + одна розгорнута інструкція групи
+    assert texts[0] == ctx.content.t("consent")
+    assert len(texts) == 2  # + одне перше повідомлення групи
+    assert tg.callback_answers()[-1].text == ctx.content.t("button_outdated")
     async with ctx.read() as s:
         assigned = (
             await s.execute(select(func.count()).select_from(AllocationSlot).where(AllocationSlot.participant_id.is_not(None)))
@@ -211,13 +210,14 @@ async def test_update_interrupted_mid_handler_is_processed_again(
     restarted = open_ctx(ctx.settings)
     tg2 = fake(restarted)
     await BotHarness(restarted).feed(update)
-    # Згода вже зафіксована до падіння — повтор не дублює її, кнопка відповідає «неактуальна».
+    # Згода і старт уже зафіксовані до падіння — повтор не дублює їх, кнопка відповідає «неактуальна».
     participant = await participant_by_code(restarted, "CRASH1")
-    assert participant is not None and participant.status == Status.CONSENTED
+    assert participant is not None and participant.status == Status.ACTIVE
+    assert participant.intro_sent_at is None
     assert tg2.texts(CHAT) == []
-    # Але учасник не застрягає: /start показує наступний крок (вибір часу).
+    # Перше повідомлення, що не дійшло, дошле планувальник (див. test_scheduler); /start показує, що далі.
     await BotHarness(restarted).text(CHAT, "/start")
-    assert tg2.texts(CHAT) == [restarted.content.t("time_explanation", time="16:00")]
+    assert tg2.texts(CHAT) == [restarted.content.t("status_waiting", date="03.03.2026", time="16:00")]
     await close_ctx(restarted)
 
 
@@ -237,8 +237,8 @@ async def test_started_message_is_same_for_both_groups(tmp_path: Path) -> None:
     ctx = open_ctx(make_settings(tmp_path))
     harness, tg = BotHarness(ctx), fake(ctx)
     for i in range(8):
-        await register_until_ready(harness, 6000 + i, f"SAME{i:02d}")
-        await harness.press(6000 + i, "ready")
+        await harness.text(6000 + i, f"SAME{i:02d}")
+        await harness.press(6000 + i, "consent:yes")
     async with ctx.read() as s:
         groups = set((await s.execute(select(AllocationSlot.group).where(AllocationSlot.participant_id.is_not(None)))).scalars())
     assert groups == {"A", "B"}

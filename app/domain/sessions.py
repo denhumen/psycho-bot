@@ -57,7 +57,8 @@ async def _first_session(session: AsyncSession, participant_id: int) -> StudySes
 
 
 async def start_participant(ctx: AppContext, participant_id: int) -> StartResult | None:
-    """«Готовий почати»: слот + статус active + start_date + 7 сесій — однією транзакцією.
+    """«Погоджуюсь»: згода + слот + статус active + start_date + 7 сесій — однією транзакцією,
+    тож учасник не може застрягти між згодою і стартом.
     Повторний виклик повертає той самий результат (started_now=False).
     None — учасник не в стані, з якого можна стартувати."""
     settings = ctx.settings
@@ -66,12 +67,13 @@ async def start_participant(ctx: AppContext, participant_id: int) -> StartResult
             participant = await session.get(Participant, participant_id)
             if participant is None:
                 return None
-            if participant.status != Status.CONSENTED:
+            if participant.status not in (Status.REGISTERED, Status.CONSENTED):
                 first = await _first_session(session, participant_id)
                 if first is None:
                     return None
                 return StartResult(first.scheduled_for, started_now=False)
 
+            set_status(session, participant, Status.CONSENTED, actor=BOT)
             await assign_slot(session, participant.id, settings)
             now = clock.now()
             participant.randomized_at = now
