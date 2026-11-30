@@ -239,7 +239,7 @@ class RichText(BaseModel):
 
 TextValue = NonEmpty | RichText
 # Підписи кнопок і фрагменти, що вставляються в інші тексти, — лише звичайний рядок.
-PLAIN_ONLY_PREFIXES = ("btn_", "status_today_")
+PLAIN_ONLY_PREFIXES = ("btn_", "status_today_", "join_title", "join_copied")
 
 
 class Texts(BaseModel):
@@ -282,6 +282,14 @@ class Texts(BaseModel):
     status_declined: TextValue
     status_withdrawn: TextValue
     button_outdated: TextValue
+    # Вебсторінка /join (видача коду перед анкетою).
+    join_title: TextValue
+    join_text: TextValue
+    btn_join_form: TextValue
+    btn_join_copy: TextValue
+    join_copied: TextValue
+    join_no_code: TextValue
+    btn_join_bot: TextValue
 
     @model_validator(mode="after")
     def _placeholders(self) -> "Texts":
@@ -320,6 +328,12 @@ class Content(BaseModel):
             # Підставлені значення (контакт, посилання, дата) — звичайний текст усередині HTML.
             return value.text.format(**{k: html.escape(str(v), quote=False) for k, v in values.items()})
         return value.format(**values)
+
+    def web_html(self, key: str) -> str:
+        """Текст для вебсторінки: розмітка Telegram — це підмножина HTML, звичайний рядок екранується."""
+        value = getattr(self.texts, key)
+        markup = self.t(key) if isinstance(value, RichText) else html.escape(self.t(key), quote=False)
+        return markup.replace("\n", "<br>")
 
     def rich(self, key: str | None) -> RichText | None:
         """Розширений текст (HTML + кнопки) для ключа texts.json, або None для звичайного рядка."""

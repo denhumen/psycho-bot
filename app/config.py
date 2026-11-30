@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     # повідомлення (не більше двох). Порожньо — нагадувань немає.
     reminder_offsets_hours: str = "2,4"
     post_survey_url_template: str = ""
+    # Попередньо заповнене посилання на анкету для сторінки /join; {code} — виданий код.
+    # Порожньо — сторінка /join вимкнена.
+    join_form_url_template: str = ""
 
     admin_chat_id: int | None = None
     backup_chat_id: int | None = None
@@ -112,6 +115,10 @@ class Settings(BaseSettings):
             raise ValueError("DEV_DAY_MINUTES має бути ≥ 1 або порожнім")
         if self.post_survey_url_template and "{code}" not in self.post_survey_url_template:
             raise ValueError("POST_SURVEY_URL_TEMPLATE має містити {code}")
+        if self.join_form_url_template and (
+            "{code}" not in self.join_form_url_template or not self.join_form_url_template.startswith("https://")
+        ):
+            raise ValueError("JOIN_FORM_URL_TEMPLATE має починатися з https:// і містити {code}")
         return self
 
     @cached_property

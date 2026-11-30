@@ -1,7 +1,8 @@
-"""Завантаження кодів для CODE_VALIDATION=whitelist."""
+"""Коди учасників: завантаження для CODE_VALIDATION=whitelist і видача сторінкою /join."""
 
 import csv
 import io
+import secrets
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, select
@@ -60,3 +61,35 @@ async def code_stats(session: AsyncSession) -> tuple[int, int]:
         )
     ).scalar_one()
     return total, used
+
+
+# --- видача кодів сторінкою /join -------------------------------------------
+
+JOIN_ISSUER = "/join"
+# Без символів, які легко сплутати: 0/O, 1/I/L, 2/Z, 5/S, 8/B.
+JOIN_ALPHABET = "ACDEFGHJKMNPQRTUVWXY34679"
+JOIN_CODE_LENGTH = 6
+
+
+def generate_code() -> str:
+    return "".join(secrets.choice(JOIN_ALPHABET) for _ in range(JOIN_CODE_LENGTH))
+
+
+async def issue_code(session: AsyncSession, settings: Settings) -> str:
+    """Новий унікальний код: не збігається ні з виданими/завантаженими, ні з кодами учасників.
+    Пишеться в allowed_codes, тож працює і за CODE_VALIDATION=whitelist."""
+    while True:
+        code = generate_code()
+        if not settings.code_pattern.match(code):
+            raise RuntimeError(f"згенерований код {code} не проходить CODE_REGEX — змініть CODE_REGEX")
+        taken = await session.get(AllowedCode, code) or (
+            await session.execute(select(Participant.id).where(Participant.code == code))
+        ).first()
+        if not taken:
+            session.add(AllowedCode(code=code, uploaded_by=JOIN_ISSUER))
+            return code
+
+
+async def is_issued(session: AsyncSession, code: str) -> bool:
+    found = await session.get(AllowedCode, code)
+    return found is not None and found.uploaded_by == JOIN_ISSUER

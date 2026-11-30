@@ -1,0 +1,5 @@
+{% extends "_join_base.html" %}
+{% block body %}
+<p>{{ content.web_html("join_no_code") | safe }}</p>
+<a class="btn" href="{{ bot_url }}">{{ content.t("btn_join_bot") }}</a>
+{% endblock %}

@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
+from app import join
 from app.admin.auth import SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, LoginRequired
 from app.admin.routes import build_router as build_admin_router
 from app.bot.router import build_dispatcher, create_bot, run_polling
@@ -100,6 +101,7 @@ def create_app(settings: Settings | None = None, *, run_background: bool = True,
         https_only=settings.cookie_secure,
     )
     app.include_router(build_admin_router())
+    app.include_router(join.router)
 
     @app.exception_handler(LoginRequired)
     async def _to_login(_request: Request, _exc: LoginRequired) -> RedirectResponse:
