@@ -15,7 +15,7 @@ from tests.conftest import close_ctx, make_settings, open_ctx
 from tests.fakes import BotHarness, fake
 
 FORM = "https://docs.google.com/forms/d/e/FORM/viewform?usp=pp_url&entry.111={code}"
-CODE_IN_PAGE = re.compile(r'<b id="code">([^<]+)</b>')
+CODE_IN_PAGE = re.compile(r'id="code">([^<]+)</b>')
 
 
 def page_code(html: str) -> str:
@@ -48,6 +48,8 @@ def test_join_issues_code_and_prefills_form(tmp_path: Path) -> None:
         code = page_code(response.text)
         assert len(code) == 6 and set(code) <= set(JOIN_ALPHABET)
         assert f"entry.111={code}" in response.text
+        assert "&lt;" not in response.text  # розмітка текстів не екранується в сирий HTML
+        assert "<b>уже вписано</b>" in response.text
         assert client.cookies.get(JOIN_COOKIE) == code
         assert [row.code for row in issued_rows(client)] == [code]
 

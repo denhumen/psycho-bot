@@ -4,33 +4,78 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
 <title>{{ content.t("join_title") }}</title>
 <style>
-  :root { --bg: #f6f5f2; --card: #fff; --ink: #1d1d1b; --muted: #66645e; --line: #e3e0d8; --accent: #2f5d50; --accent-ink: #fff; --code-bg: #eef3f1; }
+  :root {
+    --bg: #f4f2ee; --card: #ffffff; --ink: #1f1e1b; --muted: #6b6962; --line: #e4e0d8;
+    --accent: #2f6b5a; --accent-hover: #285b4d; --accent-ink: #ffffff; --accent-soft: #e6f0ec; --accent-line: #b9d3c9;
+  }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #161614; --card: #21211e; --ink: #ecebe6; --muted: #a3a19a; --line: #34332f; --accent: #7fb8a4; --accent-ink: #10201b; --code-bg: #1b2a25; }
+    :root {
+      --bg: #141412; --card: #1e1e1b; --ink: #efeee9; --muted: #a29f97; --line: #33322e;
+      --accent: #86c2ad; --accent-hover: #9dd0be; --accent-ink: #0f211b; --accent-soft: #1a2a25; --accent-line: #2f4c42;
+    }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 460px; margin: 0 auto; padding: 40px 16px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 28px 22px; }
-  h1 { font-size: 22px; line-height: 1.3; margin: 0 0 16px; }
-  p { margin: 0 0 20px; }
-  .code { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; background: var(--code-bg);
-          border-radius: 12px; padding: 18px 12px; margin: 0 0 20px; }
-  .code b { font: 700 34px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .12em; user-select: all; }
-  .btn { display: block; width: 100%; text-align: center; text-decoration: none; border: 0; border-radius: 12px; cursor: pointer;
-         padding: 15px 18px; font-family: inherit; font-size: 17px; font-weight: 600; line-height: 1.2; background: var(--accent); color: var(--accent-ink); }
-  .btn.ghost { display: inline-block; width: auto; padding: 8px 12px; font-size: 14px; background: transparent; color: var(--ink);
-               border: 1px solid var(--line); }
-  .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  a { color: var(--accent); }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    display: flex; align-items: flex-start; justify-content: center;
+  }
+  main { width: 100%; max-width: 440px; padding: 32px 16px 48px; }
+  @media (min-height: 760px) { main { padding-top: 9vh; } }
+
+  .steps { display: flex; align-items: center; gap: 8px; margin: 0 0 20px; padding: 0; list-style: none;
+           font-size: 13px; color: var(--muted); }
+  .steps li { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .steps li + li::before { content: ""; width: 18px; height: 1px; background: var(--line); margin-right: 2px; }
+  .steps .n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+              border: 1px solid var(--line); font-size: 12px; font-weight: 600; background: var(--card); }
+  .steps .done .n { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+  .steps .now { color: var(--ink); font-weight: 600; }
+  .steps .now .n { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 28px 22px 24px;
+          box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.04); }
+  h1 { font-size: 24px; line-height: 1.25; letter-spacing: -.01em; margin: 0 0 20px; }
+  .text { margin: 0 0 24px; color: var(--muted); }
+  .text b { color: var(--ink); font-weight: 600; }
+
+  .code { margin: 0 0 20px; padding: 18px 16px 16px; border-radius: 14px; text-align: center;
+          background: var(--accent-soft); border: 1px dashed var(--accent-line); }
+  .code .label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .code .value { display: block; font: 700 36px/1.15 ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+                 letter-spacing: .16em; padding-left: .16em; user-select: all; overflow-wrap: anywhere; }
+  .copy { margin-top: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px;
+          border: 1px solid var(--accent-line); background: var(--card); color: var(--accent);
+          font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .copy:hover { border-color: var(--accent); }
+  .copy[hidden] { display: none; }
+
+  .btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px;
+         padding: 14px 18px; border-radius: 14px; text-decoration: none; text-align: center;
+         background: var(--accent); color: var(--accent-ink); font-size: 17px; font-weight: 600; line-height: 1.2;
+         transition: background-color .15s ease; }
+  .btn:hover { background: var(--accent-hover); }
+  .btn:focus-visible, .copy:focus-visible { outline: 3px solid var(--accent-line); outline-offset: 2px; }
 </style>
 </head>
 <body>
-<main><div class="card">
-  <h1>{{ content.t("join_title") }}</h1>
-  {% block body %}{% endblock %}
-</div></main>
+<main>
+  {% set steps = [content.t("join_step_code"), content.t("join_step_form"), content.t("join_step_bot")] %}
+  <ol class="steps">
+    {% for label in steps %}
+    <li class="{{ 'done' if loop.index < step else 'now' if loop.index == step else '' }}"{% if loop.index == step %} aria-current="step"{% endif %}>
+      <span class="n">{{ '✓' if loop.index < step else loop.index }}</span>{{ label }}
+    </li>
+    {% endfor %}
+  </ol>
+  <div class="card">
+    <h1>{{ content.t("join_title") }}</h1>
+    {% block body %}{% endblock %}
+  </div>
+</main>
 </body>
 </html>

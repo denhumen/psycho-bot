@@ -239,7 +239,7 @@ class RichText(BaseModel):
 
 TextValue = NonEmpty | RichText
 # Підписи кнопок і фрагменти, що вставляються в інші тексти, — лише звичайний рядок.
-PLAIN_ONLY_PREFIXES = ("btn_", "status_today_", "join_title", "join_copied")
+PLAIN_ONLY_PREFIXES = ("btn_", "status_today_", "join_title", "join_step_", "join_code_label", "join_copied")
 
 
 class Texts(BaseModel):
@@ -284,6 +284,10 @@ class Texts(BaseModel):
     button_outdated: TextValue
     # Вебсторінка /join (видача коду перед анкетою).
     join_title: TextValue
+    join_step_code: TextValue
+    join_step_form: TextValue
+    join_step_bot: TextValue
+    join_code_label: TextValue
     join_text: TextValue
     btn_join_form: TextValue
     btn_join_copy: TextValue

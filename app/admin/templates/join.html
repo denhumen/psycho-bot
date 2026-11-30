@@ -1,18 +1,20 @@
 {% extends "_join_base.html" %}
+{% set step = 1 %}
 {% block body %}
 <div class="code">
-  <b id="code">{{ code }}</b>
-  <button type="button" class="btn ghost" id="copy" hidden>{{ content.t("btn_join_copy") }}</button>
+  <span class="label">{{ content.t("join_code_label") }}</span>
+  <b class="value" id="code">{{ code }}</b>
+  <button type="button" class="copy" id="copy" hidden>{{ content.t("btn_join_copy") }}</button>
 </div>
-<p>{{ content.web_html("join_text") | safe }}</p>
+<p class="text">{{ content.web_html("join_text") | safe }}</p>
 <a class="btn" href="{{ form_url }}">{{ content.t("btn_join_form") }}</a>
 <script>
   (function () {
     var button = document.getElementById("copy");
-    if (!navigator.clipboard) return;
+    if (!navigator.clipboard || !window.isSecureContext) return;
     button.hidden = false;
     button.addEventListener("click", function () {
-      navigator.clipboard.writeText("{{ code }}").then(function () {
+      navigator.clipboard.writeText({{ code | tojson }}).then(function () {
         button.textContent = {{ content.t("join_copied") | tojson }};
       });
     });
