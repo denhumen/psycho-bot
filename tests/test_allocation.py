@@ -202,7 +202,7 @@ async def test_start_impossible_after_decline(ctx: AppContext) -> None:
 
 
 async def test_dev_day_minutes_schedule(tmp_path: Path) -> None:
-    ctx = open_ctx(make_settings(tmp_path, dev_day_minutes=5, start_offset_days=0))
+    ctx = open_ctx(make_settings(tmp_path, dev_day_minutes=5, same_day_cutoff="16:00"))
     pid = await add_participant(ctx.db, "DEV001", status=Status.CONSENTED)
     await start_participant(ctx, pid)
     async with ctx.read() as s:

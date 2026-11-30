@@ -58,13 +58,13 @@ async def build_export(session: AsyncSession, settings: Settings, content: Conte
     files["participants.csv"] = _csv(
         [
             "code", "group", "status", "reminder_time", "start_date", "created_at", "consented_at",
-            "randomized_at", "intro_sent_at", "completed_at", "withdrawn_at", "post_survey_sent_at", "last_activity_at",
+            "randomized_at", "intro_sent_at", "intro_step", "intro_read_at", "completed_at", "withdrawn_at", "post_survey_sent_at", "last_activity_at",
             "bot_blocked",
         ],
         [
             [
                 p.code, groups.get(p.id), p.status, p.reminder_time, p.start_date, p.created_at, p.consented_at,
-                p.randomized_at, p.intro_sent_at, p.completed_at, p.withdrawn_at, p.post_survey_sent_at, p.last_activity_at,
+                p.randomized_at, p.intro_sent_at, p.intro_step, p.intro_read_at, p.completed_at, p.withdrawn_at, p.post_survey_sent_at, p.last_activity_at,
                 p.bot_blocked,
             ]
             for p in participants

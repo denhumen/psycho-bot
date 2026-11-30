@@ -8,7 +8,7 @@ from app.clock import clock
 from app.context import AppContext
 from app.db.models import AllocationSlot, AllowedCode, Contact, Event, Participant, Status
 from app.domain.allocation import group_of
-from tests.conftest import close_ctx, get_session, make_settings, open_ctx
+from tests.conftest import close_ctx, get_session, intro_step1, make_settings, open_ctx
 from tests.fakes import BotHarness, FakeTelegram, fake
 
 CHAT = 5001
@@ -111,9 +111,9 @@ async def test_full_registration_flow(harness: BotHarness, tg: FakeTelegram, ctx
         group = await group_of(s, participant.id)
     assert group is not None
     # Після згоди — лише перше повідомлення своєї групи, нічого більше.
-    assert tg.texts(CHAT) == [content.t("consent"), content.instructions.intro(group)]
-    assert participant.intro_sent_at == clock.now()
-    # 02.03 10:00 за Києвом, START_OFFSET_DAYS=1 → перше щоденне повідомлення 03.03 о 16:00.
+    assert tg.texts(CHAT) == [content.t("consent"), intro_step1(ctx, group)]
+    assert participant.intro_sent_at == clock.now() and participant.intro_step == 1
+    # 02.03 10:00 за Києвом, SAME_DAY_CUTOFF=00:00 у тестах → перше щоденне повідомлення 03.03 о 16:00.
     first = await get_session(ctx, participant.id, 1)
     assert first.scheduled_for == datetime(2026, 3, 3, 14, 0, tzinfo=UTC)
     assert len(tg.callback_answers()) == 1
@@ -131,7 +131,7 @@ async def test_legacy_consented_participant_can_start(harness: BotHarness, tg: F
     await harness.press(CHAT, "ready")
     participant = await participant_by_code(ctx, "OLD001")
     assert participant is not None and participant.status == Status.ACTIVE
-    assert tg.texts(CHAT)[-1] in {ctx.content.instructions.intro(g) for g in ("A", "B")}
+    assert tg.texts(CHAT)[-1] in {intro_step1(ctx, g) for g in ("A", "B")}
 
 
 async def test_decline(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
@@ -246,7 +246,7 @@ async def test_started_message_is_same_for_both_groups(tmp_path: Path) -> None:
     sequences = {tuple(tg.texts(6000 + i)[:-1]) for i in range(8)}
     assert len(sequences) == 1
     intros = {tg.texts(6000 + i)[-1] for i in range(8)}
-    assert intros == {ctx.content.instructions.intro("A"), ctx.content.instructions.intro("B")}
+    assert intros == {intro_step1(ctx, "A"), intro_step1(ctx, "B")}
     await close_ctx(ctx)
 
 

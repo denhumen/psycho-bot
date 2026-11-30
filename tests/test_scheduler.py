@@ -13,7 +13,7 @@ from app.db.models import Event, Kind, Message, Participant, Status, StudySessio
 from app.domain.allocation import group_of
 from app.domain.state import LAST_BACKUP_AT, SCHEDULER_PAUSED, get_time, set_value
 from app.scheduler.loop import Scheduler
-from tests.conftest import activate, close_ctx, get_session, make_settings, open_ctx
+from tests.conftest import activate, close_ctx, get_session, intro_step1, make_settings, open_ctx
 from tests.fakes import BotHarness, FakeTelegram, fake
 
 CHAT = 4001
@@ -37,7 +37,7 @@ async def intro_for(ctx: AppContext, pid: int) -> str:
     async with ctx.read() as s:
         group = await group_of(s, pid)
     assert group is not None
-    return ctx.content.instructions.intro(group)
+    return intro_step1(ctx, group)
 
 
 async def set_paused(ctx: AppContext, paused: bool) -> None:

@@ -91,6 +91,9 @@ class Participant(Created, Base):
     post_survey_sent_at: Mapped[datetime | None]
     # «Перше повідомлення» (розгорнута інструкція групи) одразу після згоди.
     intro_sent_at: Mapped[datetime | None]
+    # Останній надісланий крок вступу (1..N) і час натискання кнопки останнього кроку.
+    intro_step: Mapped[int | None]
+    intro_read_at: Mapped[datetime | None]
     last_activity_at: Mapped[datetime | None]
     bot_blocked: Mapped[bool] = mapped_column(default=False)
 

@@ -136,7 +136,12 @@ def build_chat(
         hhmm = m.created_at.astimezone(tz).strftime("%H:%M")
         if m.kind == Kind.INSTRUCTION:
             # Інваріант 8: текст інструкції в адмінці не показується.
-            label = f"Інструкція, день {m.session_day}" if m.session_day else "Перше повідомлення з інструкцією"
+            if m.session_day:
+                label = f"Інструкція, день {m.session_day}"
+            elif m.text_key and m.text_key.startswith("intro_"):
+                label = f"Перше повідомлення, крок {m.text_key.removeprefix('intro_')}"
+            else:
+                label = "Перше повідомлення з інструкцією"
             items.append(ChatItem(m.created_at, "sys", f"{label}, {hhmm}", icon="doc"))
         elif m.kind == Kind.AUTO_REMINDER:
             number = 2 if m.text_key == "auto_reminder_2" else 1

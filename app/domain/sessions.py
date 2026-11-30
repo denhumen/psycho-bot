@@ -21,6 +21,11 @@ def kyiv_today(settings: Settings) -> date:
     return clock.now().astimezone(settings.tz).date()
 
 
+def start_offset_days(settings: Settings, now: datetime) -> int:
+    """0 — перший день сьогодні (згода до SAME_DAY_CUTOFF), 1 — завтра."""
+    return 0 if now.astimezone(settings.tz).time() < parse_hhmm(settings.same_day_cutoff) else 1
+
+
 def session_times(start_date: date, daily_time: str, tz: ZoneInfo) -> list[tuple[datetime, datetime]]:
     """(scheduled_for, deadline) у UTC для днів 1..7. День відкритий до 00:00 наступної
     календарної доби за tz; перехід на літній/зимовий час враховано."""
@@ -48,7 +53,7 @@ class StartResult:
     started_now: bool
 
 
-async def _first_session(session: AsyncSession, participant_id: int) -> StudySession | None:
+async def first_session(session: AsyncSession, participant_id: int) -> StudySession | None:
     return (
         await session.execute(
             select(StudySession).where(StudySession.participant_id == participant_id, StudySession.day == 1)
@@ -68,7 +73,7 @@ async def start_participant(ctx: AppContext, participant_id: int) -> StartResult
             if participant is None:
                 return None
             if participant.status not in (Status.REGISTERED, Status.CONSENTED):
-                first = await _first_session(session, participant_id)
+                first = await first_session(session, participant_id)
                 if first is None:
                     return None
                 return StartResult(first.scheduled_for, started_now=False)
@@ -76,12 +81,13 @@ async def start_participant(ctx: AppContext, participant_id: int) -> StartResult
             set_status(session, participant, Status.CONSENTED, actor=BOT)
             await assign_slot(session, participant.id, settings)
             now = clock.now()
+            offset = start_offset_days(settings, now)
             participant.randomized_at = now
             participant.reminder_time = settings.daily_time
-            participant.start_date = kyiv_today(settings) + timedelta(days=settings.start_offset_days)
+            participant.start_date = kyiv_today(settings) + timedelta(days=offset)
             set_status(session, participant, Status.ACTIVE, actor=BOT)
             if settings.dev_day_minutes:
-                times = dev_session_times(now, settings.start_offset_days, settings.dev_day_minutes)
+                times = dev_session_times(now, offset, settings.dev_day_minutes)
             else:
                 times = session_times(participant.start_date, settings.daily_time, settings.tz)
             for day, (scheduled_for, deadline) in enumerate(times, start=1):

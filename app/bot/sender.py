@@ -137,15 +137,17 @@ class Sender:
         session_day: int | None = None,
         sender_admin_id: int | None = None,
         after: AfterSent | None = None,
+        html_markup: bool = False,
     ) -> SendResult:
         """Надсилає текст; після успіху в одній транзакції пише messages і виконує `after`.
-        Порядок «надіслати → записати» дає at-least-once при жорсткому краші (див. DECISIONS.md)."""
+        Порядок «надіслати → записати» дає at-least-once при жорсткому краші (див. DECISIONS.md).
+        html_markup — текст уже з розміткою Telegram (кроки вступу з instructions.json)."""
         rich = self.content.rich(text_key) if self.content is not None else None
-        parse_mode = ParseMode.HTML if rich else None
+        parse_mode = ParseMode.HTML if rich or html_markup else None
         if rich:
             reply_markup = with_url_buttons(reply_markup, rich)
-        # Розширений текст не ділимо: розрізання могло б зламати HTML (довжину обмежує валідація).
-        chunks = [text] if rich else split_text(text)
+        # Розмічений текст не ділимо: розрізання могло б зламати HTML (довжину обмежує валідація).
+        chunks = [text] if parse_mode else split_text(text)
         message_ids: list[int] = []
         try:
             for index, chunk in enumerate(chunks):

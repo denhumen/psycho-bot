@@ -96,7 +96,7 @@ async def test_restore_from_backup(tmp_path: Path) -> None:
 async def test_dev_mode_full_path(tmp_path: Path) -> None:
     """Критерій готовності: прискорений час (DEV_DAY_MINUTES) — код → згода → час → старт →
     7 сесій з чек-інами → фінальне посилання."""
-    ctx = open_ctx(make_settings(tmp_path, dev_day_minutes=2, start_offset_days=0, code_validation="open"))
+    ctx = open_ctx(make_settings(tmp_path, dev_day_minutes=2, same_day_cutoff="16:00", code_validation="open"))
     harness, tg = BotHarness(ctx), fake(ctx)
     pid = await activate(harness, CHAT, "FAST01")
     scheduler = Scheduler(ctx)

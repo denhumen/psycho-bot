@@ -20,14 +20,105 @@ class ContentError(RuntimeError):
     pass
 
 
+# Розмітка Telegram (parse_mode=HTML), дозволена в «розширених» текстах.
+TELEGRAM_TAGS = {"b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "a", "code", "pre", "blockquote", "tg-spoiler"}
+URL_PREFIXES = ("https://", "http://", "tg://")
+MAX_RICH_LENGTH = 4000
+MAX_BUTTONS = 8
+
+
+class _TelegramHtml(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.errors: list[str] = []
+        self.stack: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in TELEGRAM_TAGS:
+            self.errors.append(f"тег <{tag}> не підтримується Telegram (дозволені: {', '.join(sorted(TELEGRAM_TAGS))})")
+            return
+        names = {name for name, _ in attrs}
+        if tag == "a":
+            href = dict(attrs).get("href") or ""
+            if names != {"href"} or not href.startswith(URL_PREFIXES):
+                self.errors.append("посилання має бути <a href=\"https://...\">текст</a>")
+        elif names:
+            self.errors.append(f"тег <{tag}> не може мати атрибутів")
+        self.stack.append(tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self.stack or self.stack[-1] != tag:
+            self.errors.append(f"зайвий або неправильно вкладений </{tag}>")
+        else:
+            self.stack.pop()
+
+    def close(self) -> None:
+        super().close()
+        if self.stack:
+            self.errors.append(f"незакритий тег <{self.stack[-1]}>")
+
+
+class _Plain(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def plain_text(markup: str) -> str:
+    """HTML-розмітка Telegram → звичайний текст (для показу в адмінці)."""
+    parser = _Plain()
+    parser.feed(markup)
+    parser.close()
+    return "".join(parser.parts)
+
+
+def telegram_html_errors(text: str) -> list[str]:
+    parser = _TelegramHtml()
+    parser.feed(text)
+    parser.close()
+    return parser.errors
+
+
 # --- інструкції ------------------------------------------------------------
+
+# Підстановки у кроках вступу: коли прийде перше нагадування.
+INTRO_PLACEHOLDERS = {"when", "time"}
+MAX_INTRO_STEPS = 6
+
+
+class IntroStep(BaseModel):
+    """Один крок «Першого повідомлення»: текст (HTML Telegram) і кнопка, що відкриває наступний крок."""
+
+    model_config = ConfigDict(extra="forbid")
+    text: NonEmpty
+    button: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+
+    @model_validator(mode="after")
+    def _check(self) -> "IntroStep":
+        errors = telegram_html_errors(self.text)
+        if len(self.text) > MAX_RICH_LENGTH:
+            errors.append(f"текст довший за {MAX_RICH_LENGTH} символів")
+        try:
+            used = {field for _, field, _, _ in string.Formatter().parse(self.text) if field is not None}
+        except ValueError as exc:
+            errors.append(f"некоректні фігурні дужки ({exc})")
+        else:
+            unknown = used - INTRO_PLACEHOLDERS
+            if unknown:
+                errors.append(f"невідомі підстановки {sorted(unknown)}; дозволені {sorted(INTRO_PLACEHOLDERS)}")
+        if errors:
+            raise ValueError("; ".join(errors))
+        return self
 
 
 class GroupInstructions(BaseModel):
-    """Тексти однієї групи: «Перше повідомлення» після старту і щоденне нагадування."""
+    """Тексти однієї групи: «Перше повідомлення» (ланцюжок кроків) після старту і щоденне нагадування."""
 
     model_config = ConfigDict(extra="forbid")
-    intro: NonEmpty
+    intro: list[IntroStep] = Field(min_length=1, max_length=MAX_INTRO_STEPS)
     daily: NonEmpty
 
 
@@ -38,10 +129,17 @@ class Instructions(RootModel[dict[str, GroupInstructions]]):
     def _shape(self) -> "Instructions":
         if set(self.root) != {"A", "B"}:
             raise ValueError(f"мають бути рівно групи A і B, знайдено: {sorted(self.root)}")
+        if len(self.root["A"].intro) != len(self.root["B"].intro):
+            raise ValueError("вступ (intro) має однакову кількість кроків в обох групах")
         return self
 
-    def intro(self, group: str) -> str:
+    def intro(self, group: str) -> list[IntroStep]:
         return self.root[group].intro
+
+    def intro_text(self, group: str, step: int, **values: Any) -> str:
+        """Текст кроку `step` (з 1); підставлені значення — звичайний текст усередині HTML."""
+        template = self.root[group].intro[step - 1].text
+        return template.format(**{k: html.escape(str(v), quote=False) for k, v in values.items()})
 
     def text(self, group: str, day: int) -> str:
         """Щоденне повідомлення групи (однакове для днів 1–7)."""
@@ -135,7 +233,7 @@ class Checkin(BaseModel):
 
 # --- UI-тексти -------------------------------------------------------------
 
-PLACEHOLDERS = {"support", "time", "date", "url", "day", "today"}
+PLACEHOLDERS = {"support", "time", "date", "url", "day", "today", "when"}
 REQUIRED_PLACEHOLDERS = {
     "code_not_found": {"support"},
     "final_message": {"url"},
@@ -143,69 +241,8 @@ REQUIRED_PLACEHOLDERS = {
     "status_waiting": {"date", "time"},
     "status_active": {"day", "today", "time"},
     "status_completed": {"url"},
+    "intro_read": {"when", "time"},
 }
-
-
-# Розмітка Telegram (parse_mode=HTML), дозволена в «розширених» текстах.
-TELEGRAM_TAGS = {"b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "a", "code", "pre", "blockquote", "tg-spoiler"}
-URL_PREFIXES = ("https://", "http://", "tg://")
-MAX_RICH_LENGTH = 4000
-MAX_BUTTONS = 8
-
-
-class _TelegramHtml(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.errors: list[str] = []
-        self.stack: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag not in TELEGRAM_TAGS:
-            self.errors.append(f"тег <{tag}> не підтримується Telegram (дозволені: {', '.join(sorted(TELEGRAM_TAGS))})")
-            return
-        names = {name for name, _ in attrs}
-        if tag == "a":
-            href = dict(attrs).get("href") or ""
-            if names != {"href"} or not href.startswith(URL_PREFIXES):
-                self.errors.append("посилання має бути <a href=\"https://...\">текст</a>")
-        elif names:
-            self.errors.append(f"тег <{tag}> не може мати атрибутів")
-        self.stack.append(tag)
-
-    def handle_endtag(self, tag: str) -> None:
-        if not self.stack or self.stack[-1] != tag:
-            self.errors.append(f"зайвий або неправильно вкладений </{tag}>")
-        else:
-            self.stack.pop()
-
-    def close(self) -> None:
-        super().close()
-        if self.stack:
-            self.errors.append(f"незакритий тег <{self.stack[-1]}>")
-
-
-class _Plain(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
-
-    def handle_data(self, data: str) -> None:
-        self.parts.append(data)
-
-
-def plain_text(markup: str) -> str:
-    """HTML-розмітка Telegram → звичайний текст (для показу в адмінці)."""
-    parser = _Plain()
-    parser.feed(markup)
-    parser.close()
-    return "".join(parser.parts)
-
-
-def telegram_html_errors(text: str) -> list[str]:
-    parser = _TelegramHtml()
-    parser.feed(text)
-    parser.close()
-    return parser.errors
 
 
 class UrlButton(BaseModel):
@@ -239,7 +276,9 @@ class RichText(BaseModel):
 
 TextValue = NonEmpty | RichText
 # Підписи кнопок і фрагменти, що вставляються в інші тексти, — лише звичайний рядок.
-PLAIN_ONLY_PREFIXES = ("btn_", "status_today_", "join_title", "join_step_", "join_code_label", "join_copied")
+PLAIN_ONLY_PREFIXES = (
+    "btn_", "status_today_", "intro_when_", "join_title", "join_step_", "join_code_label", "join_copied"
+)
 
 
 class Texts(BaseModel):
@@ -282,6 +321,12 @@ class Texts(BaseModel):
     status_declined: TextValue
     status_withdrawn: TextValue
     button_outdated: TextValue
+    # Відповідь на останню кнопку вступу. {when} — intro_when_today / intro_when_tomorrow або дата.
+    intro_read: TextValue
+    # Те саме, якщо перше щоденне нагадування вже надіслано.
+    intro_read_started: TextValue
+    intro_when_today: TextValue
+    intro_when_tomorrow: TextValue
     # Вебсторінка /join (видача коду перед анкетою).
     join_title: TextValue
     join_step_code: TextValue
