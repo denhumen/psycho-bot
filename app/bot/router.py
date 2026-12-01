@@ -5,7 +5,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.utils.backoff import BackoffConfig
 
-from app.bot.handlers import checkin, commands, consent, free_text, intro, start
+from app.bot.handlers import checkin, commands, free_text, intro, start
 from app.bot.middleware import DeduplicateUpdatesMiddleware, PrivateActivityMiddleware
 from app.context import AppContext
 
@@ -30,7 +30,6 @@ def build_dispatcher(ctx: AppContext) -> Dispatcher:
     dp.include_routers(
         start.make_router(),
         commands.make_router(),
-        consent.make_router(),
         intro.make_router(),
         checkin.make_router(),
         free_text.make_router(),  # останнім: ловить усе інше

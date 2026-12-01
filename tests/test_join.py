@@ -112,5 +112,8 @@ async def test_issued_code_is_accepted_in_whitelist_mode(tmp_path: Path) -> None
         code = await issue_code(s, ctx.settings)
     # Так бот отримує код з /join/bot: deep link t.me/<bot>?start=<код>.
     await BotHarness(ctx).text(7001, f"/start {code}")
-    assert fake(ctx).texts(7001) == [ctx.content.t("consent")]
+    async with ctx.read() as s:
+        participant = (await s.execute(select(Participant).where(Participant.code == code))).scalar_one()
+    assert participant.status == Status.ACTIVE
+    assert fake(ctx).last_markup(7001).inline_keyboard[0][0].callback_data == "intro:1"
     await close_ctx(ctx)

@@ -225,10 +225,9 @@ async def test_withdrawn_participant_buttons_are_outdated(
 
 async def test_lost_intro_resent_starts_chain(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
     """Якщо перший крок не дійшов, його дошле планувальник — і ланцюжок працює далі."""
-    await harness.text(CHAT, "STEP07")
     tg.fail_next.append(RuntimeError("killed"))  # процес «помер» одразу після старту, до першого кроку
     try:
-        await harness.press(CHAT, "consent:yes")
+        await harness.text(CHAT, "STEP07")
     except RuntimeError:
         pass
     async with ctx.read() as s:

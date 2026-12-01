@@ -56,7 +56,7 @@
 <section class="panel pad stack" aria-labelledby="f-flow">
   <div class="row between"><h2 id="f-flow">Потік учасників</h2><span class="faint small">як у діаграмі CONSORT</span></div>
   <div class="flow">
-    <div class="st"><div class="v">{{ flow.registered }}</div><div class="l">Зареєструвались</div><div class="x">без згоди {{ flow.no_consent_yet }}, не погодились {{ flow.declined }}</div></div>
+    <div class="st"><div class="v">{{ flow.registered }}</div><div class="l">Зареєструвались</div><div class="x">не стартували {{ flow.no_consent_yet }}, не погодились {{ flow.declined }}</div></div>
     <div class="st"><div class="v">{{ flow.consented }}</div><div class="l">Дали згоду</div><div class="x">не стартували {{ flow.not_started }}, вибули до старту {{ flow.withdrawn_before }}</div></div>
     <div class="st"><div class="v">{{ flow.randomized }}</div><div class="l">Рандомізовано</div>
       {% if groups %}<div class="x">A {{ groups.randomized.A }}, B {{ groups.randomized.B }} (бачить лише owner)</div>{% endif %}</div>

@@ -166,7 +166,8 @@ async def test_participant_filters(settings: Settings, ctx: AppContext) -> None:
     harness = BotHarness(ctx)
     pending = await activate(harness, CHAT, "PEND01")
     streak = await activate(harness, CHAT + 1, "MISS02")
-    await harness.text(CHAT + 2, "WAIT03")  # лише зареєстрований
+    async with ctx.db() as s, s.begin():
+        s.add(Participant(code="WAIT03"))  # код прийнято, участь не стартувала (напр. процес упав)
     scheduler = Scheduler(ctx)
     clock.advance(timedelta(days=1, hours=10))
     await scheduler.tick()  # день 1

@@ -46,25 +46,26 @@ async def test_welcome_is_sent_as_html_with_link_buttons(tmp_path: Path) -> None
 async def test_rich_text_keeps_code_buttons_and_escapes_values(tmp_path: Path) -> None:
     folder = content_with(
         tmp_path,
-        consent={
-            "text": "<b>Згода.</b> Питання: {support}",
-            "buttons": [{"text": "Повний текст згоди", "url": "https://example.com/consent"}],
+        stop_confirm={
+            "text": "<b>Вийти?</b> Питання: {support}",
+            "buttons": [{"text": "Що буде з даними", "url": "https://example.com/data"}],
         },
     )
     ctx = open_ctx(make_settings(tmp_path, content_dir=folder, support_contact="<b>a&b</b>"))
     harness, tg = BotHarness(ctx), fake(ctx)
     await harness.text(CHAT, "RICH01")
-    consent = tg.sent(CHAT)[-1]
-    assert consent.parse_mode == ParseMode.HTML
-    assert consent.text == "<b>Згода.</b> Питання: &lt;b&gt;a&amp;b&lt;/b&gt;"  # підстановка — як текст
-    rows = consent.reply_markup.inline_keyboard
-    assert [b.callback_data for row in rows for b in row if b.callback_data] == ["consent:yes", "consent:no"]
-    assert url_buttons(consent.reply_markup) == [("Повний текст згоди", "https://example.com/consent")]
+    await harness.text(CHAT, "/stop")
+    confirm = tg.sent(CHAT)[-1]
+    assert confirm.parse_mode == ParseMode.HTML
+    assert confirm.text == "<b>Вийти?</b> Питання: &lt;b&gt;a&amp;b&lt;/b&gt;"  # підстановка — як текст
+    rows = confirm.reply_markup.inline_keyboard
+    assert [b.callback_data for row in rows for b in row if b.callback_data] == ["stop:yes", "stop:no"]
+    assert url_buttons(confirm.reply_markup) == [("Що буде з даними", "https://example.com/data")]
 
     # Після натискання: дії зникають, кнопка-посилання і форматування лишаються.
-    await harness.press(CHAT, "consent:yes", message_text="Згода. Питання", message_id=1)
+    await harness.press(CHAT, "stop:no", message_text="Вийти? Питання", message_id=1)
     edit = next(c for c in reversed(tg.calls) if isinstance(c, EditMessageText))
-    assert edit.parse_mode == ParseMode.HTML and edit.text.endswith("✅ Погоджуюсь")
+    assert edit.parse_mode == ParseMode.HTML and edit.text.endswith("✅ " + ctx.content.t("btn_stop_no"))
     await close_ctx(ctx)
 
 
@@ -85,8 +86,8 @@ def test_invalid_rich_text_stops_startup(tmp_path: Path, value: dict[str, Any], 
 
 
 def test_buttons_and_fragments_must_stay_plain(tmp_path: Path) -> None:
-    folder = content_with(tmp_path, btn_consent_yes={"text": "<b>Так</b>"})
-    with pytest.raises(ContentError, match="btn_consent_yes: тут дозволено лише звичайний рядок"):
+    folder = content_with(tmp_path, btn_stop_yes={"text": "<b>Так</b>"})
+    with pytest.raises(ContentError, match="btn_stop_yes: тут дозволено лише звичайний рядок"):
         load_content(folder)
 
 

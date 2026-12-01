@@ -289,10 +289,6 @@ class Texts(BaseModel):
     code_invalid_format: TextValue
     code_not_found: TextValue
     code_conflict: TextValue
-    consent: TextValue
-    btn_consent_yes: TextValue
-    btn_consent_no: TextValue
-    consent_declined: TextValue
     day_done: TextValue
     day_skipped: TextValue
     checkin_expired: TextValue
@@ -310,7 +306,6 @@ class Texts(BaseModel):
     free_text_ack: TextValue
     free_text_ack_active: TextValue
     media_not_supported: TextValue
-    status_registered: TextValue
     status_waiting: TextValue
     status_active: TextValue
     status_today_done: TextValue

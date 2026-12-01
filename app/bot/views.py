@@ -7,10 +7,15 @@ from aiogram.types import InlineKeyboardMarkup
 from sqlalchemy import select
 
 from app.bot import keyboards
+from app.bot.intro import send_intro
 from app.clock import clock
 from app.context import AppContext
 from app.db.models import Participant, Status, StudySession
 from app.domain.participants import post_survey_url
+from app.domain.sessions import start_participant
+
+# registered — код прийнято, участь ще не стартувала; consented — проміжний стан старих версій.
+NOT_STARTED = (Status.REGISTERED, Status.CONSENTED)
 
 
 def local_date_time(ctx: AppContext, moment: datetime) -> tuple[str, str]:
@@ -31,8 +36,7 @@ async def build_status(ctx: AppContext, participant_id: int) -> tuple[str, str, 
         ).scalars().all()
 
     status = participant.status
-    if status in (Status.REGISTERED, Status.CONSENTED):
-        return content.t("consent"), "consent", keyboards.consent(content)
+    assert status not in NOT_STARTED, "до старту send_status стартує участь, а не показує статус"
     if status == Status.ACTIVE:
         sent = [s for s in sessions if s.sent_at is not None]
         if not sent:
@@ -60,5 +64,16 @@ async def build_status(ctx: AppContext, participant_id: int) -> tuple[str, str, 
 
 
 async def send_status(ctx: AppContext, participant_id: int, chat_id: int) -> None:
+    """Учасник із прийнятим кодом, що ще не стартував (процес упав між реєстрацією і стартом
+    або стара версія з окремою згодою), стартує тут: згоду дають до бота."""
+    async with ctx.read() as session:
+        participant = await session.get(Participant, participant_id)
+    assert participant is not None
+    if participant.status in NOT_STARTED:
+        result = await start_participant(ctx, participant_id)
+        if result is not None and result.started_now:
+            # Якщо процес упаде до надсилання, перше повідомлення дошле планувальник.
+            await send_intro(ctx, participant_id, chat_id)
+            return
     text, key, markup = await build_status(ctx, participant_id)
     await ctx.sender.send(chat_id, text, participant_id=participant_id, text_key=key, reply_markup=markup)

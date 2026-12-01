@@ -96,7 +96,9 @@ async def test_free_text_saved_and_acked_once_per_6h(harness: BotHarness, tg: Fa
 
 
 async def test_free_text_from_not_active(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
-    await harness.text(CHAT, "TEXT02")
+    await activate(harness, CHAT, "TEXT02")
+    await harness.text(CHAT, "/stop")
+    await harness.press(CHAT, "stop:yes")
     tg.clear()
     await harness.text(CHAT, "а що далі?")
     assert tg.texts(CHAT) == [ctx.content.t("free_text_ack")]

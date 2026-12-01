@@ -2,12 +2,14 @@ from datetime import timedelta
 
 from aiogram import Router
 from aiogram.enums import ContentType
-from aiogram.types import ChatMemberUpdated, Message
+from aiogram.types import CallbackQuery, ChatMemberUpdated, Message
 from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.bot.handlers.common import answer
 from app.bot.handlers.registration import handle_code
+from app.bot.views import NOT_STARTED, send_status
 from app.clock import clock
 from app.context import AppContext
 from app.db.models import Kind, Status
@@ -68,6 +70,10 @@ async def on_any_message(message: Message, ctx: AppContext) -> None:
         else:
             await ctx.sender.send(chat_id, ctx.content.t("not_registered"), text_key="not_registered")
         return
+    if participant.status in NOT_STARTED:
+        # Код прийнято, а старт не відбувся (процес упав) — стартуємо на будь-яке повідомлення.
+        await send_status(ctx, participant.id, chat_id)
+        return
     if reply_key is not None:
         await ctx.sender.send(chat_id, ctx.content.t(reply_key), participant_id=participant.id, text_key=reply_key)
 
@@ -84,8 +90,14 @@ async def on_my_chat_member(event: ChatMemberUpdated, ctx: AppContext) -> None:
             log_event(session, "bot_blocked" if blocked else "bot_unblocked", actor=BOT, participant_id=participant.id)
 
 
+async def on_unknown_button(callback: CallbackQuery, ctx: AppContext) -> None:
+    """Кнопка, якої вже немає (напр. «Погоджуюсь» зі старих версій): відповісти, щоб не крутився «годинник»."""
+    await answer(ctx, callback, "button_outdated")
+
+
 def make_router() -> Router:
     router = Router(name="free_text")
     router.message.register(on_any_message)
+    router.callback_query.register(on_unknown_button)
     router.my_chat_member.register(on_my_chat_member)
     return router

@@ -237,10 +237,9 @@ async def test_no_reminder_after_answer_or_when_disabled(tmp_path: Path) -> None
 
 async def test_intro_resent_if_lost_after_start(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
     """«Перше повідомлення» надсилається одразу після старту; якщо не дійшло — його дошле планувальник."""
-    await harness.text(CHAT, "INTRO1")
-    tg.fail_next += [RuntimeError("killed")] * 3  # answer, mark_choice, перше повідомлення — процес «помер»
+    tg.fail_next.append(RuntimeError("killed"))  # перше повідомлення не дійшло — процес «помер»
     try:
-        await harness.press(CHAT, "consent:yes")
+        await harness.text(CHAT, "INTRO1")
     except RuntimeError:
         pass
     async with ctx.read() as s:

@@ -1,4 +1,3 @@
-from app.bot import keyboards
 from app.bot.views import send_status
 from app.context import AppContext
 from app.domain.participants import Registration, register_code
@@ -19,13 +18,6 @@ async def handle_code(ctx: AppContext, chat_id: int, raw: str) -> None:
         await ctx.sender.send(chat_id, ctx.content.t(key), text_key=key)
         return
     assert result.participant_id is not None
-    if result.outcome == Registration.ALREADY_REGISTERED:
-        await send_status(ctx, result.participant_id, chat_id)
-        return
-    await ctx.sender.send(
-        chat_id,
-        ctx.content.t("consent"),
-        participant_id=result.participant_id,
-        text_key="consent",
-        reply_markup=keyboards.consent(ctx.content),
-    )
+    # Згоду учасник дає до бота (форма), тож прийнятий код одразу стартує участь
+    # і надсилає перший крок вступу; повторний код показує, що далі.
+    await send_status(ctx, result.participant_id, chat_id)

@@ -1,5 +1,5 @@
 """Inline-клавіатури. Кожна callback_data самодостатня:
-consent:yes|no, intro:{step}, day:{session_id}:{done|skip}, stop:yes|no."""
+intro:{step}, day:{session_id}:{done|skip}, stop:yes|no."""
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -8,15 +8,6 @@ from app.domain.content import Content
 
 def _button(text: str, data: str) -> InlineKeyboardButton:
     return InlineKeyboardButton(text=text, callback_data=data)
-
-
-def consent(content: Content) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [_button(content.t("btn_consent_yes"), "consent:yes")],
-            [_button(content.t("btn_consent_no"), "consent:no")],
-        ]
-    )
 
 
 def intro(label: str, step: int) -> InlineKeyboardMarkup:
