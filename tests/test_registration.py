@@ -77,7 +77,6 @@ async def test_whitelist(tmp_path: Path) -> None:
         s.add(AllowedCode(code="ALLOWED1"))
     await harness.text(CHAT, "UNKNOWN1")
     assert tg.texts(CHAT) == [ctx.content.t("code_not_found")]
-    assert "@support_test" in tg.texts(CHAT)[0]
     await harness.text(CHAT, "allowed1")
     assert await participant_by_code(ctx, "ALLOWED1") is not None
     await close_ctx(ctx)

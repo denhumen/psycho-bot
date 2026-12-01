@@ -233,11 +233,9 @@ class Checkin(BaseModel):
 
 # --- UI-тексти -------------------------------------------------------------
 
-PLACEHOLDERS = {"support", "time", "date", "url", "day", "today", "when"}
+PLACEHOLDERS = {"time", "date", "url", "day", "today", "when"}
 REQUIRED_PLACEHOLDERS = {
-    "code_not_found": {"support"},
     "final_message": {"url"},
-    "help": {"support"},
     "status_waiting": {"date", "time"},
     "status_active": {"day", "today", "time"},
     "status_completed": {"url"},
@@ -363,13 +361,11 @@ class Content(BaseModel):
     instructions: Instructions
     checkin: Checkin
     texts: Texts
-    support_contact: str = ""
 
     def t(self, key: str, **values: Any) -> str:
         value: str | RichText = getattr(self.texts, key)
-        values = {"support": self.support_contact, **values}
         if isinstance(value, RichText):
-            # Підставлені значення (контакт, посилання, дата) — звичайний текст усередині HTML.
+            # Підставлені значення (посилання, дата) — звичайний текст усередині HTML.
             return value.text.format(**{k: html.escape(str(v), quote=False) for k, v in values.items()})
         return value.format(**values)
 
@@ -403,10 +399,9 @@ def _read(path: Path, model: type[BaseModel]) -> Any:
         raise ContentError(f"Контент: {path.name} — {details}") from exc
 
 
-def load_content(content_dir: Path, support_contact: str = "") -> Content:
+def load_content(content_dir: Path) -> Content:
     return Content(
         instructions=_read(content_dir / "instructions.json", Instructions),
         checkin=_read(content_dir / "checkin.json", Checkin),
         texts=_read(content_dir / "texts.json", Texts),
-        support_contact=support_contact,
     )

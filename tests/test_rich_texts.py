@@ -32,7 +32,14 @@ def url_buttons(markup: Any) -> list[tuple[str, str]]:
 
 
 async def test_welcome_is_sent_as_html_with_link_buttons(tmp_path: Path) -> None:
-    ctx = open_ctx(make_settings(tmp_path))
+    folder = content_with(
+        tmp_path,
+        welcome_ask_code={
+            "text": "👋 <b>Вітаємо!</b> Надішліть код.",
+            "buttons": [{"text": "ℹ️ Про дослідження", "url": "https://example.org/about"}],
+        },
+    )
+    ctx = open_ctx(make_settings(tmp_path, content_dir=folder))
     harness, tg = BotHarness(ctx), fake(ctx)
     await harness.text(CHAT, "/start")
     [sent] = tg.sent(CHAT)
@@ -47,23 +54,23 @@ async def test_rich_text_keeps_code_buttons_and_escapes_values(tmp_path: Path) -
     folder = content_with(
         tmp_path,
         stop_confirm={
-            "text": "<b>Вийти?</b> Питання: {support}",
+            "text": "<b>Вийти?</b> Точно?",
             "buttons": [{"text": "Що буде з даними", "url": "https://example.com/data"}],
         },
     )
-    ctx = open_ctx(make_settings(tmp_path, content_dir=folder, support_contact="<b>a&b</b>"))
+    ctx = open_ctx(make_settings(tmp_path, content_dir=folder))
     harness, tg = BotHarness(ctx), fake(ctx)
     await harness.text(CHAT, "RICH01")
     await harness.text(CHAT, "/stop")
     confirm = tg.sent(CHAT)[-1]
     assert confirm.parse_mode == ParseMode.HTML
-    assert confirm.text == "<b>Вийти?</b> Питання: &lt;b&gt;a&amp;b&lt;/b&gt;"  # підстановка — як текст
+    assert confirm.text == "<b>Вийти?</b> Точно?"
     rows = confirm.reply_markup.inline_keyboard
     assert [b.callback_data for row in rows for b in row if b.callback_data] == ["stop:yes", "stop:no"]
     assert url_buttons(confirm.reply_markup) == [("Що буде з даними", "https://example.com/data")]
 
     # Після натискання: дії зникають, кнопка-посилання і форматування лишаються.
-    await harness.press(CHAT, "stop:no", message_text="Вийти? Питання", message_id=1)
+    await harness.press(CHAT, "stop:no", message_text="Вийти? Точно?", message_id=1)
     edit = next(c for c in reversed(tg.calls) if isinstance(c, EditMessageText))
     assert edit.parse_mode == ParseMode.HTML and edit.text.endswith("✅ " + ctx.content.t("btn_stop_no"))
     await close_ctx(ctx)
@@ -83,6 +90,16 @@ def test_invalid_rich_text_stops_startup(tmp_path: Path, value: dict[str, Any], 
     folder = content_with(tmp_path, welcome_ask_code=value)
     with pytest.raises(ContentError, match=error):
         load_content(folder)
+
+
+def test_substituted_values_are_escaped_in_rich_text(tmp_path: Path) -> None:
+    content = load_content(content_with(tmp_path, final_message={"text": "<b>Анкета:</b> {url}"}))
+    assert content.t("final_message", url="https://x?a=1&b=<2>") == "<b>Анкета:</b> https://x?a=1&amp;b=&lt;2&gt;"
+
+
+def test_support_placeholder_is_gone(tmp_path: Path) -> None:
+    with pytest.raises(ContentError, match="невідомі підстановки"):
+        load_content(content_with(tmp_path, help="Питання: {support}"))
 
 
 def test_buttons_and_fragments_must_stay_plain(tmp_path: Path) -> None:

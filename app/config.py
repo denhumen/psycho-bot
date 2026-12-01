@@ -50,7 +50,6 @@ class Settings(BaseSettings):
     backup_chat_id: int | None = None
     backup_time: str = "03:00"
     digest_time: str = "09:00"
-    support_contact: str = "@study_support"
 
     allocation_block_size: int = 4
     allocation_initial_blocks: int = 100

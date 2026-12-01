@@ -40,7 +40,7 @@ def create_app(settings: Settings | None = None, *, run_background: bool = True,
         settings.check_runtime()
     configure_logging(settings.log_level)
     # Невалідний контент — застосунок не стартує (ContentError з поясненням).
-    content = load_content(settings.content_dir, settings.support_contact)
+    content = load_content(settings.content_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

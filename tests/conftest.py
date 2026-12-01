@@ -27,7 +27,6 @@ def make_settings(tmp_path: Path, **overrides: object) -> Settings:
         "backup_chat_id": None,
         "admin_chat_id": None,
         "code_validation": "open",
-        "support_contact": "@support_test",
         # Старі сценарії розраховані на «перший день — завтра о 16:00»: згода о будь-якій
         # годині пізніше за 00:00. Правило «до 17:30 — того ж дня» перевіряє test_intro.py.
         "daily_time": "16:00",
@@ -43,7 +42,7 @@ def open_ctx(settings: Settings) -> AppContext:
     run_migrations(settings.database_path)
     engine = create_engine(settings.database_path)
     db = create_sessionmaker(engine)
-    content = load_content(settings.content_dir, settings.support_contact)
+    content = load_content(settings.content_dir)
     return AppContext(
         settings=settings,
         engine=engine,

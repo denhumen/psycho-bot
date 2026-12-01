@@ -37,7 +37,7 @@ def _context(settings: Settings) -> AppContext:
     run_migrations(settings.database_path)
     engine = create_engine(settings.database_path)
     db = create_sessionmaker(engine)
-    content = load_content(settings.content_dir, settings.support_contact)
+    content = load_content(settings.content_dir)
     bot = create_bot(settings.bot_token.get_secret_value()) if settings.bot_token.get_secret_value() else None
     return AppContext(
         settings=settings,

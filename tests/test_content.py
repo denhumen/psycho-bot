@@ -26,11 +26,10 @@ def patch_json(path: Path, mutate: Any) -> None:
 
 
 def test_real_content_is_valid() -> None:
-    content = load_content(REAL, "@support")
+    content = load_content(REAL)
     assert content.instructions.intro("A") != content.instructions.intro("B")
     assert content.instructions.text("A", 1) != content.instructions.text("B", 7)
     assert [v for v, _ in content.checkin.day.choices()] == ["done", "skip"]
-    assert "@support" in content.t("help")
     # Учасники ніколи не бачать службових позначок.
     for key, value in content.texts:
         assert "TODO" not in (value if isinstance(value, str) else value.text), key

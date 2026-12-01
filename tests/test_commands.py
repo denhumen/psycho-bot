@@ -75,7 +75,6 @@ async def test_help_and_commands_for_unregistered(harness: BotHarness, tg: FakeT
     await harness.text(CHAT, "/status")
     await harness.text(CHAT, "/stop")
     assert tg.texts(CHAT) == [ctx.content.t("help"), ctx.content.t("not_registered"), ctx.content.t("not_registered")]
-    assert "@support_test" in tg.texts(CHAT)[0]
 
 
 async def test_free_text_saved_and_acked_once_per_6h(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
