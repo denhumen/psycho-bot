@@ -27,10 +27,10 @@ def make_settings(tmp_path: Path, **overrides: object) -> Settings:
         "backup_chat_id": None,
         "admin_chat_id": None,
         "code_validation": "open",
-        # Старі сценарії розраховані на «перший день — завтра о 16:00»: згода о будь-якій
-        # годині пізніше за 00:00. Правило «до 17:30 — того ж дня» перевіряє test_intro.py.
+        # Старі сценарії розраховані на «перший день — завтра о 16:00»: LATE_JOIN_CUTOFF=00:00 —
+        # завжди з завтра. Правила 19:00 / 23:00 перевіряє test_intro.py.
         "daily_time": "16:00",
-        "same_day_cutoff": "00:00",
+        "late_join_cutoff": "00:00",
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[arg-type]
@@ -55,7 +55,8 @@ def open_ctx(settings: Settings) -> AppContext:
 
 def intro_step1(ctx: AppContext, group: str) -> str:
     """Перший крок вступу в типовому сценарії тестів: згода 02.03, перший день 03.03 о 16:00."""
-    return ctx.content.instructions.intro_text(group, 1, when=ctx.content.t("intro_when_tomorrow"), time="16:00")
+    when = ctx.content.t("intro_when_tomorrow", time="16:00")
+    return ctx.content.instructions.intro_text(group, 1, when=when, time="16:00")
 
 
 async def close_ctx(ctx: AppContext) -> None:

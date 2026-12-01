@@ -23,7 +23,7 @@ def test_settings_parse_lists_and_empty_ids(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setenv("BACKUP_CHAT_ID", "")
     monkeypatch.setenv("ADMIN_CHAT_ID", "-100123")
     s = Settings(_env_file=None)  # type: ignore[call-arg]
-    assert s.reminder_offsets == [1.5, 3.0] and s.daily_time == "18:00" and s.same_day_cutoff == "17:30"
+    assert s.reminder_offsets == [1.5, 3.0] and s.daily_time == "19:00" and s.late_join_cutoff == "23:00"
     assert s.backup_chat_id is None
     assert s.admin_chat_id == -100123
 
@@ -39,7 +39,7 @@ def test_settings_parse_lists_and_empty_ids(tmp_path: Path, monkeypatch: pytest.
         {"allocation_block_size": 3},
         {"post_survey_url_template": "https://example.com/no-code"},
         {"timezone": "Mars/Base"},
-        {"same_day_cutoff": "16:30"},  # пізніше за DAILY_TIME (16:00 у тестах)
+        {"late_join_cutoff": "15:00"},  # раніше за DAILY_TIME (16:00 у тестах), і не 00:00
     ],
 )
 def test_settings_reject_invalid(tmp_path: Path, overrides: dict[str, object]) -> None:

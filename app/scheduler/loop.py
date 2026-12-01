@@ -34,6 +34,7 @@ class Scheduler:
         self.jobs = Jobs(ctx)
         self.schedule = [
             Job("close_expired", self.jobs.close_expired, True),
+            Job("send_missed_notices", self.jobs.send_missed_notices, True),
             Job("send_due", self.jobs.send_due, True),
             Job("send_missing_intros", self.jobs.send_missing_intros, True),
             Job("auto_reminders", self.jobs.auto_reminders, True),

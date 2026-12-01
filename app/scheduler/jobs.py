@@ -28,6 +28,10 @@ MASS_SEND_PAUSE_SECONDS = 0.05
 # Після невдалої спроби (не Forbidden) повторюємо не раніше ніж через стільки.
 SEND_RETRY_DELAY = timedelta(minutes=10)
 INTRO_GRACE = timedelta(minutes=2)
+# Нагадування не раніше ніж через стільки після самого завдання (для тих, хто почав увечері).
+MIN_REMINDER_GAP = timedelta(hours=1)
+# «День зараховано як пропуск» — лише свіжі: після довгого простою старі не надсилаємо.
+MISSED_NOTICE_WINDOW = timedelta(hours=6)
 
 
 def last_due_moment(ctx: AppContext, hhmm: str) -> datetime:
@@ -141,61 +145,117 @@ class Jobs:
                     sent=study_session.sent_at is not None,
                 )
 
-    # --- 2. розсилка інструкцій ---------------------------------------------
-
-    async def send_due(self) -> None:
+    async def send_missed_notices(self) -> None:
+        """Опівночі: лагідне повідомлення тим, хто отримав завдання і нагадування, але так і не
+        відповів. День уже закрито як missed (close_expired); тут лише повідомлення, один раз."""
+        now = clock.now()
         async with self.ctx.read() as session:
             rows = (
                 await session.execute(
-                    self._open_sessions().where(
-                        StudySession.scheduled_for <= clock.now(), StudySession.sent_at.is_(None)
+                    select(StudySession, Contact.chat_id)
+                    .join(Participant, Participant.id == StudySession.participant_id)
+                    .join(Contact, Contact.participant_id == Participant.id)
+                    .where(
+                        Participant.status.in_([Status.ACTIVE, Status.COMPLETED]),
+                        Participant.bot_blocked.is_(False),
+                        StudySession.missed_at.is_not(None),
+                        StudySession.missed_at >= now - MISSED_NOTICE_WINDOW,
+                        StudySession.sent_at.is_not(None),
+                        StudySession.missed_notice_sent_at.is_(None),
                     )
+                    .order_by(StudySession.missed_at)
                 )
             ).all()
         content = self.ctx.content
-        for study_session, chat_id, group in rows:
-            key = ("instruction", study_session.id)
+        for study_session, chat_id in rows:
+            key = ("missed", study_session.id)
             if not self._may_try(key) or await self._paused():
                 continue
+            last = study_session.day >= 7
+            text_key = "day_missed_last" if last else "day_missed"
+            values = {} if last else {"time": self.ctx.settings.daily_time}
             result = await self.ctx.sender.send(
                 chat_id,
-                content.instructions.text(group, study_session.day),
+                content.t(text_key, **values),
                 participant_id=study_session.participant_id,
-                kind=Kind.INSTRUCTION,
+                text_key=text_key,
                 session_day=study_session.day,
-                reply_markup=keyboards.day_buttons(content, study_session.id),
-                after=_stamp_session(StudySession.sent_at, study_session.id),
+                after=_stamp_session(StudySession.missed_notice_sent_at, study_session.id),
             )
             self._record(key, result.ok, result.blocked)
             await asyncio.sleep(self.pause_seconds)
 
+    # --- 2. розсилка інструкцій ---------------------------------------------
+
+    async def send_due(self, participant_id: int | None = None) -> None:
+        """Завдання, час яких настав. participant_id — лише для одного учасника (кнопка
+        «Все зрозуміло» увечері). Лок і повторний запит під ним — щоб не надіслати двічі."""
+        async with self.ctx.instruction_lock:
+            query = self._open_sessions().where(
+                StudySession.scheduled_for <= clock.now(), StudySession.sent_at.is_(None)
+            )
+            if participant_id is not None:
+                query = query.where(StudySession.participant_id == participant_id)
+            async with self.ctx.read() as session:
+                rows = (await session.execute(query)).all()
+            content = self.ctx.content
+            for study_session, chat_id, group in rows:
+                key = ("instruction", study_session.id)
+                if not self._may_try(key) or await self._paused():
+                    continue
+                result = await self.ctx.sender.send(
+                    chat_id,
+                    content.instructions.text(group, study_session.day),
+                    participant_id=study_session.participant_id,
+                    kind=Kind.INSTRUCTION,
+                    session_day=study_session.day,
+                    reply_markup=keyboards.day_buttons(content, study_session.id),
+                    html_markup=True,
+                    after=_stamp_session(StudySession.sent_at, study_session.id),
+                )
+                self._record(key, result.ok, result.blocked)
+                await asyncio.sleep(self.pause_seconds)
+
     # --- 3. нагадування ---------------------------------------------------
 
-    def _reminder_offset(self, hours: float) -> timedelta:
-        # DEV_DAY_MINUTES: «день» триває хвилини, тож і нагадування — у хвилинах.
-        return timedelta(minutes=hours) if self.ctx.settings.dev_day_minutes else timedelta(hours=hours)
+    def _reminder_moments(self, study_session: StudySession) -> list[datetime]:
+        """Коли належать нагадування дня: о DAILY_TIME + REMINDER_OFFSETS_HOURS того ж дня
+        (19:00 → 21:00 і 23:00). DEV_DAY_MINUTES: через стільки ж хвилин після завдання."""
+        settings = self.ctx.settings
+        assert study_session.sent_at is not None
+        if settings.dev_day_minutes:
+            return [study_session.sent_at + timedelta(minutes=h) for h in settings.reminder_offsets]
+        local_date = study_session.scheduled_for.astimezone(settings.tz).date()
+        base = datetime.combine(local_date, parse_hhmm(settings.daily_time), tzinfo=settings.tz)
+        return [(base + timedelta(hours=h)).astimezone(UTC) for h in settings.reminder_offsets]
 
     async def auto_reminders(self) -> None:
-        """Нагадування через REMINDER_OFFSETS_HOURS після щоденного повідомлення, поки день
-        не позначено кнопкою і не настала північ. Після простою надсилаємо лише останнє
-        належне нагадування, а не всі пропущені поспіль."""
+        """Нагадування о DAILY_TIME + REMINDER_OFFSETS_HOURS, поки день не позначено кнопкою
+        і не настала північ. Нагадування, ближче ніж MIN_REMINDER_GAP до самого завдання
+        (учасник почав увечері), пропускаємо. Після простою надсилаємо лише останнє належне."""
         offsets = self.ctx.settings.reminder_offsets
         if not offsets:
             return
         columns = [StudySession.reminder_sent_at, StudySession.reminder2_sent_at][: len(offsets)]
         now = clock.now()
+        gap = timedelta(0) if self.ctx.settings.dev_day_minutes else MIN_REMINDER_GAP
         async with self.ctx.read() as session:
             rows = (
                 await session.execute(
-                    self._open_sessions().where(
-                        StudySession.sent_at <= now - self._reminder_offset(offsets[0]),
-                        columns[-1].is_(None),
-                    )
+                    self._open_sessions().where(StudySession.sent_at.is_not(None), columns[-1].is_(None))
                 )
             ).all()
         content = self.ctx.content
         for study_session, chat_id, _group in rows:
-            due = max(i for i, hours in enumerate(offsets) if study_session.sent_at <= now - self._reminder_offset(hours))
+            assert study_session.sent_at is not None
+            eligible = [
+                i
+                for i, moment in enumerate(self._reminder_moments(study_session))
+                if moment <= now and moment >= study_session.sent_at + gap
+            ]
+            if not eligible:
+                continue
+            due = max(eligible)
             if getattr(study_session, columns[due].key) is not None:
                 continue
             key = ("reminder", study_session.id)
@@ -219,7 +279,7 @@ class Jobs:
     # --- 3b. «Перше повідомлення», якщо не дійшло одразу після старту -------
 
     async def send_missing_intros(self) -> None:
-        """Зазвичай інструкцію групи надсилає сам бот одразу після згоди. Якщо процес
+        """Зазвичай вступ надсилає сам бот одразу після прийнятого коду. Якщо процес
         упав саме тоді, вона прийде звідси (із запасом, щоб не дублювати живу відправку)."""
         async with self.ctx.read() as session:
             rows = (

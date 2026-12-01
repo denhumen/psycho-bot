@@ -24,6 +24,8 @@ class AppContext:
     content: Content
     sender: Sender
     allocation_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # Щоденні завдання надсилають і планувальник, і кнопка «Все зрозуміло»: не обидва одразу.
+    instruction_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # time.monotonic() останнього тіку планувальника; None — планувальник не запущено.
     scheduler_last_tick: float | None = None
     scheduler_enabled: bool = False

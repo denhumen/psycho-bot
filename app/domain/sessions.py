@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -15,15 +16,28 @@ from app.domain.allocation import assign_slot
 from app.domain.events import BOT, log_event, set_status
 
 DAYS = 7
+# Код прийнято ввечері (після DAILY_TIME): завдання дня 1 приходить одразу після вступу,
+# а якщо учасник вступ не дочитав — не пізніше ніж через стільки після старту.
+EVENING_FALLBACK = timedelta(minutes=30)
 
 
 def kyiv_today(settings: Settings) -> date:
     return clock.now().astimezone(settings.tz).date()
 
 
-def start_offset_days(settings: Settings, now: datetime) -> int:
-    """0 — перший день сьогодні (згода до SAME_DAY_CUTOFF), 1 — завтра."""
-    return 0 if now.astimezone(settings.tz).time() < parse_hhmm(settings.same_day_cutoff) else 1
+class JoinCase(StrEnum):
+    TODAY = "today"  # до DAILY_TIME: перший день сьогодні о DAILY_TIME
+    EVENING = "evening"  # DAILY_TIME..LATE_JOIN_CUTOFF: сьогодні, одразу після вступу
+    TOMORROW = "tomorrow"  # з LATE_JOIN_CUTOFF: перший день завтра о DAILY_TIME
+
+
+def join_case(settings: Settings, moment: datetime) -> JoinCase:
+    at = moment.astimezone(settings.tz).time()
+    if at >= parse_hhmm(settings.late_join_cutoff):
+        return JoinCase.TOMORROW
+    if at < parse_hhmm(settings.daily_time):
+        return JoinCase.TODAY
+    return JoinCase.EVENING
 
 
 def session_times(start_date: date, daily_time: str, tz: ZoneInfo) -> list[tuple[datetime, datetime]]:
@@ -62,8 +76,8 @@ async def first_session(session: AsyncSession, participant_id: int) -> StudySess
 
 
 async def start_participant(ctx: AppContext, participant_id: int) -> StartResult | None:
-    """«Погоджуюсь»: згода + слот + статус active + start_date + 7 сесій — однією транзакцією,
-    тож учасник не може застрягти між згодою і стартом.
+    """Прийнятий код: згода (дана у формі) + слот + статус active + start_date + 7 сесій —
+    однією транзакцією, тож учасник не може застрягти між реєстрацією і стартом.
     Повторний виклик повертає той самий результат (started_now=False).
     None — учасник не в стані, з якого можна стартувати."""
     settings = ctx.settings
@@ -81,7 +95,8 @@ async def start_participant(ctx: AppContext, participant_id: int) -> StartResult
             set_status(session, participant, Status.CONSENTED, actor=BOT)
             await assign_slot(session, participant.id, settings)
             now = clock.now()
-            offset = start_offset_days(settings, now)
+            case = join_case(settings, now)
+            offset = 1 if case == JoinCase.TOMORROW else 0
             participant.randomized_at = now
             participant.reminder_time = settings.daily_time
             participant.start_date = kyiv_today(settings) + timedelta(days=offset)
@@ -90,6 +105,10 @@ async def start_participant(ctx: AppContext, participant_id: int) -> StartResult
                 times = dev_session_times(now, offset, settings.dev_day_minutes)
             else:
                 times = session_times(participant.start_date, settings.daily_time, settings.tz)
+            if case == JoinCase.EVENING:
+                # Завдання дня 1 надсилає кнопка «Все зрозуміло»; це — запасний час.
+                deadline = times[0][1]
+                times[0] = (min(now + EVENING_FALLBACK, now + (deadline - now) / 2), deadline)
             for day, (scheduled_for, deadline) in enumerate(times, start=1):
                 session.add(
                     StudySession(

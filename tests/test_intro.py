@@ -1,4 +1,5 @@
-"""«Перше повідомлення» ланцюжком кроків і правило старту: згода до SAME_DAY_CUTOFF — того ж дня."""
+"""«Перше повідомлення» ланцюжком кроків і правила першого дня: код до 19:00 — сьогодні о 19:00,
+19:00–23:00 — одразу після вступу, з 23:00 — завтра."""
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -54,7 +55,16 @@ async def event_types(ctx: AppContext, pid: int) -> list[str]:
 
 
 def step_text(ctx: AppContext, grp: str, step: int, when: str = "intro_when_tomorrow", time: str = "16:00") -> str:
-    return ctx.content.instructions.intro_text(grp, step, when=ctx.content.t(when), time=time)
+    return ctx.content.instructions.intro_text(grp, step, when=ctx.content.t(when, time=time), time=time)
+
+
+def real_schedule(tmp_path: Path) -> AppContext:
+    return open_ctx(make_settings(tmp_path, daily_time="19:00", late_join_cutoff="23:00"))
+
+
+async def finish_intro(harness: BotHarness) -> None:
+    for step in range(1, STEPS + 1):
+        await harness.press(CHAT, f"intro:{step}")
 
 
 def button_data(tg: FakeTelegram, chat_id: int) -> list[str]:
@@ -62,45 +72,151 @@ def button_data(tg: FakeTelegram, chat_id: int) -> list[str]:
     return [button.callback_data or "" for row in markup.inline_keyboard for button in row]
 
 
-# --- правило 17:30 ----------------------------------------------------------
+# --- правила першого дня ---------------------------------------------------
 
 
 @pytest.mark.parametrize(
     ("hour", "minute", "first_day", "when"),
     [
-        (17, 29, datetime(2026, 3, 2, 16, 0, tzinfo=UTC), "intro_when_today"),  # 02.03 о 18:00
-        (17, 30, datetime(2026, 3, 3, 16, 0, tzinfo=UTC), "intro_when_tomorrow"),  # 03.03 о 18:00
-        (23, 50, datetime(2026, 3, 3, 16, 0, tzinfo=UTC), "intro_when_tomorrow"),
-        (0, 10, datetime(2026, 3, 2, 16, 0, tzinfo=UTC), "intro_when_today"),
+        (18, 59, datetime(2026, 3, 2, 17, 0, tzinfo=UTC), "intro_when_today"),  # 02.03 о 19:00
+        (0, 10, datetime(2026, 3, 2, 17, 0, tzinfo=UTC), "intro_when_today"),
+        (23, 0, datetime(2026, 3, 3, 17, 0, tzinfo=UTC), "intro_when_tomorrow"),  # 03.03 о 19:00
+        (23, 50, datetime(2026, 3, 3, 17, 0, tzinfo=UTC), "intro_when_tomorrow"),
     ],
 )
-async def test_first_day_depends_on_cutoff(
+async def test_first_day_before_19_and_after_23(
     tmp_path: Path, hour: int, minute: int, first_day: datetime, when: str
 ) -> None:
-    ctx = open_ctx(make_settings(tmp_path, daily_time="18:00", same_day_cutoff="17:30"))
+    ctx = real_schedule(tmp_path)
     clock.freeze(at_kyiv(hour, minute))
     harness, tg = BotHarness(ctx), fake(ctx)
     pid = await activate(harness, CHAT, "CUT001")
     assert (await get_session(ctx, pid, 1)).scheduled_for == first_day
-    # Перший крок вступу каже, коли прийде перше нагадування.
-    assert tg.texts(CHAT)[-1] == step_text(ctx, await group(ctx, pid), 1, when=when, time="18:00")
+    # Перший крок вступу каже, коли прийде перше завдання.
+    assert tg.texts(CHAT)[-1] == step_text(ctx, await group(ctx, pid), 1, when=when, time="19:00")
     await close_ctx(ctx)
 
 
-async def test_same_day_start_sends_first_instruction_at_daily_time(tmp_path: Path) -> None:
-    ctx = open_ctx(make_settings(tmp_path, daily_time="18:00", same_day_cutoff="17:30"))
+async def test_before_19_first_task_today_at_19(tmp_path: Path) -> None:
+    ctx = real_schedule(tmp_path)
     clock.freeze(at_kyiv(17, 0))
     harness, tg = BotHarness(ctx), fake(ctx)
     pid = await activate(harness, CHAT, "CUT002")
+    tg.clear()
+    await finish_intro(harness)
+    when = ctx.content.t("intro_when_today", time="19:00")
+    assert tg.texts(CHAT)[-1] == ctx.content.t("intro_read", when=when)
     jobs = Jobs(ctx)
     jobs.pause_seconds = 0
-    clock.freeze(at_kyiv(17, 59))
+    clock.freeze(at_kyiv(18, 59))
     await jobs.send_due()
     assert (await get_session(ctx, pid, 1)).sent_at is None
-    clock.freeze(at_kyiv(18, 0))
+    clock.freeze(at_kyiv(19, 0))
     await jobs.send_due()
     assert (await get_session(ctx, pid, 1)).sent_at is not None
     assert tg.texts(CHAT)[-1] == ctx.content.instructions.text(await group(ctx, pid), 1)
+    await close_ctx(ctx)
+
+
+@pytest.mark.parametrize(("hour", "minute"), [(19, 0), (22, 59)])
+async def test_evening_first_task_right_after_intro(tmp_path: Path, hour: int, minute: int) -> None:
+    ctx = real_schedule(tmp_path)
+    clock.freeze(at_kyiv(hour, minute))
+    harness, tg = BotHarness(ctx), fake(ctx)
+    pid = await activate(harness, CHAT, "EVE001")
+    grp = await group(ctx, pid)
+    assert tg.texts(CHAT) == [step_text(ctx, grp, 1, when="intro_when_now", time="19:00")]
+    clock.advance(timedelta(minutes=5))
+    tg.clear()
+    await finish_intro(harness)
+    texts = tg.texts(CHAT)
+    assert texts[-2:] == [ctx.content.t("intro_read_now"), ctx.content.instructions.text(grp, 1)]
+    first = await get_session(ctx, pid, 1)
+    assert first.sent_at == clock.now()
+    assert tg.sent(CHAT)[-1].parse_mode == ParseMode.HTML
+    assert button_data(tg, CHAT) == [f"day:{first.id}:done", f"day:{first.id}:skip"]
+    # Планувальник не дублює.
+    tg.clear()
+    jobs = Jobs(ctx)
+    jobs.pause_seconds = 0
+    await jobs.send_due()
+    assert tg.texts(CHAT) == []
+    await close_ctx(ctx)
+
+
+async def test_evening_task_comes_anyway_if_intro_not_finished(tmp_path: Path) -> None:
+    ctx = real_schedule(tmp_path)
+    clock.freeze(at_kyiv(20, 0))
+    harness, tg = BotHarness(ctx), fake(ctx)
+    pid = await activate(harness, CHAT, "EVE002")
+    jobs = Jobs(ctx)
+    jobs.pause_seconds = 0
+    clock.freeze(at_kyiv(20, 29))
+    await jobs.send_due()
+    assert (await get_session(ctx, pid, 1)).sent_at is None
+    clock.freeze(at_kyiv(20, 30))
+    await jobs.send_due()
+    assert (await get_session(ctx, pid, 1)).sent_at is not None
+    tg.clear()
+    await finish_intro(harness)
+    assert tg.texts(CHAT)[-1] == ctx.content.t("intro_read_started")
+    await close_ctx(ctx)
+
+
+async def test_late_join_starts_tomorrow(tmp_path: Path) -> None:
+    ctx = real_schedule(tmp_path)
+    clock.freeze(at_kyiv(23, 10))
+    harness, tg = BotHarness(ctx), fake(ctx)
+    await activate(harness, CHAT, "LATE01")
+    tg.clear()
+    await finish_intro(harness)
+    when = ctx.content.t("intro_when_tomorrow", time="19:00")
+    assert tg.texts(CHAT)[-1] == ctx.content.t("intro_read_late", when=when)
+    await close_ctx(ctx)
+
+
+async def test_evening_reminders_at_fixed_times_with_gap(tmp_path: Path) -> None:
+    """Завдання о 20:05: о 21:00 нагадування ще зарано (менше години), о 23:00 — останнє,
+    опівночі — лагідне «день зараховано як пропуск»."""
+    ctx = real_schedule(tmp_path)
+    clock.freeze(at_kyiv(20, 0))
+    harness, tg = BotHarness(ctx), fake(ctx)
+    pid = await activate(harness, CHAT, "EVE003")
+    clock.freeze(at_kyiv(20, 5))
+    await finish_intro(harness)
+    jobs = Jobs(ctx)
+    jobs.pause_seconds = 0
+    tg.clear()
+    clock.freeze(at_kyiv(21, 0))
+    await jobs.auto_reminders()
+    assert tg.texts(CHAT) == []
+    clock.freeze(at_kyiv(23, 0))
+    await jobs.auto_reminders()
+    await jobs.auto_reminders()
+    assert tg.texts(CHAT) == [ctx.content.t("auto_reminder_2")]
+    tg.clear()
+    clock.freeze(datetime(2026, 3, 3, 0, 1, tzinfo=ZoneInfo("Europe/Kyiv")).astimezone(UTC))
+    await jobs.close_expired()
+    await jobs.send_missed_notices()
+    assert tg.texts(CHAT) == [ctx.content.t("day_missed", time="19:00")]
+    assert (await get_session(ctx, pid, 1)).missed_at is not None
+    await close_ctx(ctx)
+
+
+async def test_regular_reminders_at_21_and_23(tmp_path: Path) -> None:
+    ctx = real_schedule(tmp_path)
+    clock.freeze(at_kyiv(12, 0))
+    harness, tg = BotHarness(ctx), fake(ctx)
+    await activate(harness, CHAT, "REG001")
+    jobs = Jobs(ctx)
+    jobs.pause_seconds = 0
+    clock.freeze(at_kyiv(19, 0))
+    await jobs.send_due()
+    tg.clear()
+    for hour, expected in ((20, []), (21, ["auto_reminder"]), (22, ["auto_reminder"]), (23, ["auto_reminder", "auto_reminder_2"])):
+        clock.freeze(at_kyiv(hour, 0))
+        await jobs.auto_reminders()
+        assert tg.texts(CHAT) == [ctx.content.t(k) for k in expected], hour
     await close_ctx(ctx)
 
 
@@ -126,7 +242,7 @@ async def test_full_chain(harness: BotHarness, tg: FakeTelegram, ctx: AppContext
 
     tg.clear()
     await harness.press(CHAT, f"intro:{STEPS}")
-    assert tg.texts(CHAT) == [ctx.content.t("intro_read", when=ctx.content.t("intro_when_tomorrow"), time="16:00")]
+    assert tg.texts(CHAT) == [ctx.content.t("intro_read", when=ctx.content.t("intro_when_tomorrow", time="16:00"))]
     assert (await participant(ctx, pid)).intro_read_at == clock.now()
     assert await event_types(ctx, pid) == ["intro_sent", "intro_step", "intro_step", "intro_step", "intro_read"]
 

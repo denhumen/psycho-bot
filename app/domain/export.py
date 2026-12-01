@@ -72,11 +72,11 @@ async def build_export(session: AsyncSession, settings: Settings, content: Conte
         settings,
     )
     files["sessions.csv"] = _csv(
-        ["code", "day", "scheduled_for", "deadline", "sent_at", "reminder_sent_at", "reminder2_sent_at",
+        ["code", "day", "scheduled_for", "deadline", "sent_at", "reminder_sent_at", "reminder2_sent_at", "missed_notice_sent_at",
          "completed_at", "skipped_at", "missed_at"],
         [
             [codes[s.participant_id], s.day, s.scheduled_for, s.deadline, s.sent_at, s.reminder_sent_at,
-             s.reminder2_sent_at, s.completed_at, s.skipped_at, s.missed_at]
+             s.reminder2_sent_at, s.missed_notice_sent_at, s.completed_at, s.skipped_at, s.missed_at]
             for s in sessions
         ],
         settings,

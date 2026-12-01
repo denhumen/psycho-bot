@@ -35,11 +35,12 @@ class Settings(BaseSettings):
     code_validation: Literal["whitelist", "open"] = "whitelist"
     code_regex: str = r"^[A-Za-zА-Яа-яІіЇїЄєҐґ0-9_-]{4,32}$"
     # Щоденне повідомлення — для всіх о цій годині (за TIMEZONE).
-    daily_time: str = "18:00"
-    # Хто погодився на участь до цього часу, починає того ж дня; пізніше — наступного.
-    same_day_cutoff: str = "17:30"
-    # Нагадування, якщо учасник ще не натиснув кнопку дня: через N годин після щоденного
-    # повідомлення (не більше двох). Порожньо — нагадувань немає.
+    daily_time: str = "19:00"
+    # Перший день: код до DAILY_TIME — сьогодні о DAILY_TIME; між DAILY_TIME і цим часом —
+    # сьогодні, одразу після вступу; з цього часу — завтра. 00:00 — завжди з завтра.
+    late_join_cutoff: str = "23:00"
+    # Нагадування, якщо учасник ще не натиснув кнопку дня: о DAILY_TIME + N годин
+    # (не більше двох). Порожньо — нагадувань немає.
     reminder_offsets_hours: str = "2,4"
     post_survey_url_template: str = ""
     # Попередньо заповнене посилання на анкету для сторінки /join; {code} — виданий код.
@@ -66,7 +67,7 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("backup_time", "digest_time", "daily_time", "same_day_cutoff")
+    @field_validator("backup_time", "digest_time", "daily_time", "late_join_cutoff")
     @classmethod
     def _check_hhmm(cls, value: str) -> str:
         parse_hhmm(value)
@@ -106,8 +107,9 @@ class Settings(BaseSettings):
         if self.allocation_initial_blocks < 1:
             raise ValueError("ALLOCATION_INITIAL_BLOCKS має бути ≥ 1")
         daily = parse_hhmm(self.daily_time)
-        if parse_hhmm(self.same_day_cutoff) > daily:
-            raise ValueError("SAME_DAY_CUTOFF має бути не пізніше DAILY_TIME")
+        late = parse_hhmm(self.late_join_cutoff)
+        if late <= daily and late != time(0, 0):
+            raise ValueError("LATE_JOIN_CUTOFF має бути пізніше за DAILY_TIME (або 00:00 — завжди з завтра)")
         last = max(self.reminder_offsets, default=0.0)
         if daily.hour * 60 + daily.minute + last * 60 >= 24 * 60:
             raise ValueError("останнє нагадування (DAILY_TIME + REMINDER_OFFSETS_HOURS) має бути до півночі")

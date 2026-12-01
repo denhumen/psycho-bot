@@ -139,6 +139,8 @@ class StudySession(Created, Base):
     # Учасник натиснув «Сьогодні не планую».
     skipped_at: Mapped[datetime | None]
     missed_at: Mapped[datetime | None]
+    # Опівночі учаснику, що не відповів на день, надіслано лагідне «день зараховано як пропуск».
+    missed_notice_sent_at: Mapped[datetime | None]
 
 
 class CheckinAnswer(Created, Base):

@@ -84,9 +84,27 @@ def telegram_html_errors(text: str) -> list[str]:
 
 # --- інструкції ------------------------------------------------------------
 
-# Підстановки у кроках вступу: коли прийде перше нагадування.
+# Підстановки у кроках вступу: коли прийде перше завдання і щоденний час.
 INTRO_PLACEHOLDERS = {"when", "time"}
+# Підстановка в щоденному завданні: номер дня.
+DAILY_PLACEHOLDERS = {"day"}
 MAX_INTRO_STEPS = 6
+
+
+def rich_template_errors(text: str, allowed: set[str]) -> list[str]:
+    """Помилки HTML Telegram, довжини і підстановок у шаблоні з instructions.json."""
+    errors = telegram_html_errors(text)
+    if len(text) > MAX_RICH_LENGTH:
+        errors.append(f"текст довший за {MAX_RICH_LENGTH} символів")
+    try:
+        used = {field for _, field, _, _ in string.Formatter().parse(text) if field is not None}
+    except ValueError as exc:
+        errors.append(f"некоректні фігурні дужки ({exc})")
+    else:
+        unknown = used - allowed
+        if unknown:
+            errors.append(f"невідомі підстановки {sorted(unknown)}; дозволені {sorted(allowed)}")
+    return errors
 
 
 class IntroStep(BaseModel):
@@ -98,28 +116,26 @@ class IntroStep(BaseModel):
 
     @model_validator(mode="after")
     def _check(self) -> "IntroStep":
-        errors = telegram_html_errors(self.text)
-        if len(self.text) > MAX_RICH_LENGTH:
-            errors.append(f"текст довший за {MAX_RICH_LENGTH} символів")
-        try:
-            used = {field for _, field, _, _ in string.Formatter().parse(self.text) if field is not None}
-        except ValueError as exc:
-            errors.append(f"некоректні фігурні дужки ({exc})")
-        else:
-            unknown = used - INTRO_PLACEHOLDERS
-            if unknown:
-                errors.append(f"невідомі підстановки {sorted(unknown)}; дозволені {sorted(INTRO_PLACEHOLDERS)}")
+        errors = rich_template_errors(self.text, INTRO_PLACEHOLDERS)
         if errors:
             raise ValueError("; ".join(errors))
         return self
 
 
 class GroupInstructions(BaseModel):
-    """Тексти однієї групи: «Перше повідомлення» (ланцюжок кроків) після старту і щоденне нагадування."""
+    """Тексти однієї групи: «Перше повідомлення» (ланцюжок кроків) після старту і щоденне
+    завдання (HTML Telegram, {day} — номер дня)."""
 
     model_config = ConfigDict(extra="forbid")
     intro: list[IntroStep] = Field(min_length=1, max_length=MAX_INTRO_STEPS)
     daily: NonEmpty
+
+    @model_validator(mode="after")
+    def _check_daily(self) -> "GroupInstructions":
+        errors = rich_template_errors(self.daily, DAILY_PLACEHOLDERS)
+        if errors:
+            raise ValueError("daily: " + "; ".join(errors))
+        return self
 
 
 class Instructions(RootModel[dict[str, GroupInstructions]]):
@@ -142,8 +158,8 @@ class Instructions(RootModel[dict[str, GroupInstructions]]):
         return template.format(**{k: html.escape(str(v), quote=False) for k, v in values.items()})
 
     def text(self, group: str, day: int) -> str:
-        """Щоденне повідомлення групи (однакове для днів 1–7)."""
-        return self.root[group].daily
+        """Щоденне завдання групи (однакове для днів 1–7, крім номера дня)."""
+        return self.root[group].daily.format(day=day)
 
 
 # --- кнопки дня (checkin.json) --------------------------------------------
@@ -239,7 +255,11 @@ REQUIRED_PLACEHOLDERS = {
     "status_waiting": {"date", "time"},
     "status_active": {"day", "today", "time"},
     "status_completed": {"url"},
-    "intro_read": {"when", "time"},
+    "intro_read": {"when"},
+    "intro_read_late": {"when"},
+    "intro_when_today": {"time"},
+    "intro_when_tomorrow": {"time"},
+    "day_missed": {"time"},
 }
 
 
@@ -314,12 +334,20 @@ class Texts(BaseModel):
     status_declined: TextValue
     status_withdrawn: TextValue
     button_outdated: TextValue
-    # Відповідь на останню кнопку вступу. {when} — intro_when_today / intro_when_tomorrow або дата.
+    # Відповідь на останню кнопку вступу. {when} — intro_when_today / intro_when_tomorrow / дата.
     intro_read: TextValue
-    # Те саме, якщо перше щоденне нагадування вже надіслано.
+    # Те саме, якщо перше завдання вже надіслано.
     intro_read_started: TextValue
+    # Код прийнято ввечері (після DAILY_TIME): перше завдання йде одразу після цієї відповіді.
+    intro_read_now: TextValue
+    # Код прийнято пізно (з LATE_JOIN_CUTOFF): перший день — завтра.
+    intro_read_late: TextValue
     intro_when_today: TextValue
     intro_when_tomorrow: TextValue
+    intro_when_now: TextValue
+    # Опівночі, якщо на завдання і нагадування дня не було відповіді (останній день — окремо).
+    day_missed: TextValue
+    day_missed_last: TextValue
     # Вебсторінка /join (видача коду перед анкетою).
     join_title: TextValue
     join_step_code: TextValue

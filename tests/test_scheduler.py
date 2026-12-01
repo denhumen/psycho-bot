@@ -93,7 +93,55 @@ async def test_pause_blocks_everything_until_resumed(harness: BotHarness, tg: Fa
     await set_paused(ctx, False)
     await scheduler.tick()
     assert (await get_session(ctx, pid, 1)).missed_at is not None
-    assert tg.texts(CHAT) == [await instruction_for(ctx, pid, 2)]
+    # День 1 надіслано, але без відповіді — лагідне повідомлення, потім завдання дня 2.
+    assert tg.texts(CHAT) == [ctx.content.t("day_missed", time="16:00"), await instruction_for(ctx, pid, 2)]
+
+
+async def test_missed_day_gets_gentle_notice_once(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
+    pid = await activate(harness, CHAT, "MISS01")
+    scheduler = make_scheduler(ctx)
+    clock.freeze(DAY1)
+    await scheduler.tick()  # день 1 надіслано
+    clock.freeze(DAY1 + timedelta(hours=4))
+    await scheduler.tick()  # нагадування о 20:00 (16:00 + 4 год); жодної відповіді
+    tg.clear()
+    clock.freeze(DAY1 + timedelta(hours=8, minutes=1))  # 00:01 за Києвом
+    await scheduler.tick()
+    await scheduler.tick()
+    assert tg.texts(CHAT) == [ctx.content.t("day_missed", time="16:00")]
+    assert (await get_session(ctx, pid, 1)).missed_notice_sent_at is not None
+
+
+async def test_skipped_day_gets_no_missed_notice(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
+    pid = await activate(harness, CHAT, "MISS02")
+    scheduler = make_scheduler(ctx)
+    clock.freeze(DAY1)
+    await scheduler.tick()
+    await harness.press(CHAT, f"day:{(await get_session(ctx, pid, 1)).id}:skip")
+    tg.clear()
+    clock.freeze(DAY1 + timedelta(hours=8, minutes=1))
+    await scheduler.tick()
+    assert tg.texts(CHAT) == []
+
+
+async def test_last_day_missed_notice_comes_before_final_link(
+    harness: BotHarness, tg: FakeTelegram, ctx: AppContext
+) -> None:
+    pid = await activate(harness, CHAT, "MISS07")
+    scheduler = make_scheduler(ctx)
+    for day in range(1, 7):
+        clock.freeze(DAY1 + timedelta(days=day - 1))
+        await scheduler.tick()
+        await harness.press(CHAT, f"day:{(await get_session(ctx, pid, day)).id}:done")
+    clock.freeze(DAY1 + timedelta(days=6))
+    await scheduler.tick()  # день 7 надіслано, відповіді немає
+    tg.clear()
+    clock.freeze(DAY1 + timedelta(days=6, hours=8, minutes=1))
+    await scheduler.tick()
+    assert tg.texts(CHAT) == [
+        ctx.content.t("day_missed_last"),
+        ctx.content.t("final_message", url="https://forms.example/view?entry.1=MISS07"),
+    ]
 
 
 async def test_downtime_marks_missed_instead_of_sending(harness: BotHarness, tg: FakeTelegram, ctx: AppContext) -> None:
